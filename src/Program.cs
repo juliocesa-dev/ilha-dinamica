@@ -48,7 +48,10 @@ namespace IlhaDinamica
             int ir = Array.IndexOf(args, "--retratos");
             if (ir >= 0 && ir + 1 < args.Length) { using (var f = new Ilha(false)) f.Retratos(args[ir + 1]); return; }
             if (args.Contains("--desinstalar")) { Desinstalar(args.Contains("--silencioso")); return; }
-            if (!Instalada && !args.Contains("--portatil")) { Instalar(args.Contains("--silencioso")); return; }
+            // --inicio vem do "Iniciar com o Windows": abre a ilha mesmo numa cópia não instalada
+            // (sem isso, uma cópia portátil marcada para iniciar com o Windows abria o instalador no boot)
+            bool soRodar = args.Contains("--portatil") || args.Contains("--inicio");
+            if (!Instalada && !soRodar) { Instalar(args.Contains("--silencioso")); return; }
 
             bool nova;
             using (var mtx = new Mutex(true, Mutex_, out nova))
