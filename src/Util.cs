@@ -1,0 +1,223 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Windows.Foundation;
+
+namespace IlhaDinamica
+{
+    // Transforma uma operação do WinRT em Task (o .NET Framework não tem GetAwaiter para os .winmd separados).
+    static class W
+    {
+        public static Task<T> Op<T>(IAsyncOperation<T> op)
+        {
+            var tcs = new TaskCompletionSource<T>();
+            op.Completed = (o, s) =>
+            {
+                try
+                {
+                    if (s == AsyncStatus.Completed) tcs.TrySetResult(o.GetResults());
+                    else tcs.TrySetException(o.ErrorCode ?? new Exception("operação cancelada"));
+                }
+                catch (Exception e) { tcs.TrySetException(e); }
+            };
+            return tcs.Task;
+        }
+    }
+
+    // Mola (física simples): dá o movimento "elástico" das animações.
+    sealed class Mola
+    {
+        public double X, V, Alvo, K, Z, Eps = 0.02;
+        public Mola(double x, double k, double z) { X = x; Alvo = x; K = k; Z = z; }
+        public bool Passo(double dt)
+        {
+            if (X == Alvo && V == 0) return false;
+            double c = 2 * Math.Sqrt(K) * Z;
+            V += (K * (Alvo - X) - c * V) * dt;
+            X += V * dt;
+            if (Math.Abs(Alvo - X) < Eps && Math.Abs(V) < Eps * 3) { X = Alvo; V = 0; return false; }
+            return true;
+        }
+    }
+
+    sealed class Aviso
+    {
+        public bool UsaCapa;
+        public string Glifo;          // caractere da fonte de ícones do Windows
+        public Color CorGlifo = Color.White;
+        public string T1 = "", T2 = "";
+        public bool DuasLinhas;
+        public double Ate;
+    }
+
+    // Nomes bonitos para os apps (vem do registro ou do player).
+    static class Nomes
+    {
+        static readonly Dictionary<string, string> mapa = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            {"chrome","Chrome"},{"msedge","Edge"},{"firefox","Firefox"},{"spotify","Spotify"},{"opera","Opera"},
+            {"brave","Brave"},{"vivaldi","Vivaldi"},{"vlc","VLC"},{"discord","Discord"},{"obs64","OBS"},{"obs","OBS"},
+            {"whatsappdesktop","WhatsApp"},{"whatsapp","WhatsApp"},{"ms-teams","Teams"},{"teams","Teams"},{"zoom","Zoom"},
+            {"slack","Slack"},{"telegram","Telegram"},{"zunemusic","Media Player"},{"windowscamera","Câmera"},
+            {"windowssoundrecorder","Gravador"},{"steamwebhelper","Steam"},{"steam","Steam"},{"deezer","Deezer"},
+            {"applemusic","Apple Music"},{"tidal","TIDAL"},{"claude","Claude"}
+        };
+
+        public static string DeAumid(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return "";
+            string a = id;
+            int i = a.LastIndexOf('!');
+            if (i >= 0) a = a.Substring(i + 1);
+            int b = Math.Max(a.LastIndexOf('\\'), a.LastIndexOf('/'));
+            if (b >= 0) a = a.Substring(b + 1);
+            return Limpa(a);
+        }
+
+        public static string DeChave(string n, bool naoEmpacotado)
+        {
+            string a = n;
+            if (naoEmpacotado) { int i = a.LastIndexOf('#'); if (i >= 0) a = a.Substring(i + 1); }
+            else { int u = a.IndexOf('_'); if (u > 0) a = a.Substring(0, u); }
+            return Limpa(a);
+        }
+
+        static string Limpa(string a)
+        {
+            if (a.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) a = a.Substring(0, a.Length - 4);
+            int d = a.LastIndexOf('.');
+            if (d >= 0 && d < a.Length - 1 && a[d + 1] != '_') a = a.Substring(d + 1);
+            else if (d > 0) a = a.Substring(0, d);
+            string m;
+            if (mapa.TryGetValue(a, out m)) return m;
+            foreach (var kv in mapa) if (kv.Key.Length >= 5 && a.IndexOf(kv.Key, StringComparison.OrdinalIgnoreCase) >= 0) return kv.Value;
+            return a.Length > 0 ? char.ToUpper(a[0]) + a.Substring(1) : a;
+        }
+    }
+
+    // Preferências guardadas em HKCU\Software\IlhaDinamica.
+    sealed class Config
+    {
+        public int Estilo;            // 0 = ilha flutuante, 1 = colada no topo
+        public bool EsconderParada;   // some quando não tem nada acontecendo
+        public bool ReservarTopo;     // reserva uma faixa no topo (as janelas maximizadas começam abaixo da ilha)
+        // seções da ilha aberta (cada uma desligada não gasta nada)
+        public bool SecCopiados = true, SecUso = true, SecBaterias, SecTimer = true;
+        public bool Gravar;
+        public bool Translucida = true;   // parada há uns segundos, a ilha fica meio transparente (aparece de novo com novidade)   // botão "Gravar tela" em Copiados (ligado por padrão só onde há a Ferramenta de Captura)
+
+        const string Chave = @"Software\IlhaDinamica";
+        const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        public static Config Carregar()
+        {
+            var c = new Config { Gravar = Gravador.Tipo() == Gravador.Captura };
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(Chave))
+                    if (k != null)
+                    {
+                        c.Estilo = Convert.ToInt32(k.GetValue("Estilo", 0));
+                        c.EsconderParada = Convert.ToInt32(k.GetValue("EsconderParada", 0)) != 0;
+                        c.ReservarTopo = Convert.ToInt32(k.GetValue("ReservarTopo", 0)) != 0;
+                        c.SecCopiados = Convert.ToInt32(k.GetValue("SecCopiados", 1)) != 0;
+                        c.SecUso = Convert.ToInt32(k.GetValue("SecUso", 1)) != 0;
+                        c.SecBaterias = Convert.ToInt32(k.GetValue("SecBaterias", 0)) != 0;
+                        c.SecTimer = Convert.ToInt32(k.GetValue("SecTimer", 1)) != 0;
+                        c.Translucida = Convert.ToInt32(k.GetValue("Translucida", 1)) != 0;
+                        var gv = k.GetValue("Gravar");
+                        c.Gravar = gv != null ? Convert.ToInt32(gv) != 0 : Gravador.Tipo() == Gravador.Captura;
+                    }
+            }
+            catch { }
+            return c;
+        }
+
+        public void Salvar()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(Chave))
+                {
+                    k.SetValue("Estilo", Estilo, RegistryValueKind.DWord);
+                    k.SetValue("EsconderParada", EsconderParada ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("ReservarTopo", ReservarTopo ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("SecCopiados", SecCopiados ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("SecUso", SecUso ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("SecBaterias", SecBaterias ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("SecTimer", SecTimer ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("Gravar", Gravar ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("Translucida", Translucida ? 1 : 0, RegistryValueKind.DWord);
+                }
+            }
+            catch { }
+        }
+
+        public static bool IniciaComWindows
+        {
+            get
+            {
+                try { using (var k = Registry.CurrentUser.OpenSubKey(Run)) return k != null && k.GetValue(Program.Nome) != null; }
+                catch { return false; }
+            }
+            set
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.CreateSubKey(Run))
+                    {
+                        if (value) k.SetValue(Program.Nome, "\"" + Application.ExecutablePath + "\" --inicio");
+                        else k.DeleteValue(Program.Nome, false);
+                    }
+                }
+                catch { }
+            }
+        }
+    }
+
+    // Menu de botão direito escuro.
+    sealed class MenuEscuro : ToolStripProfessionalRenderer
+    {
+        public MenuEscuro() : base(new Cores()) { RoundedEdges = false; }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = e.Item.Enabled ? Color.FromArgb(242, 242, 247) : Color.FromArgb(110, 110, 115);
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = e.ImageRectangle;
+            using (var p = new Pen(Color.White, 1.8f))
+                g.DrawLines(p, new[] {
+                    new PointF(r.Left + r.Width * 0.2f, r.Top + r.Height * 0.52f),
+                    new PointF(r.Left + r.Width * 0.42f, r.Top + r.Height * 0.74f),
+                    new PointF(r.Left + r.Width * 0.82f, r.Top + r.Height * 0.28f) });
+        }
+
+        sealed class Cores : ProfessionalColorTable
+        {
+            static readonly Color fundo = Color.FromArgb(28, 28, 30), sel = Color.FromArgb(48, 48, 52), borda = Color.FromArgb(58, 58, 60);
+            public override Color ToolStripDropDownBackground { get { return fundo; } }
+            public override Color ImageMarginGradientBegin { get { return fundo; } }
+            public override Color ImageMarginGradientMiddle { get { return fundo; } }
+            public override Color ImageMarginGradientEnd { get { return fundo; } }
+            public override Color MenuBorder { get { return borda; } }
+            public override Color MenuItemBorder { get { return sel; } }
+            public override Color MenuItemSelected { get { return sel; } }
+            public override Color MenuItemSelectedGradientBegin { get { return sel; } }
+            public override Color MenuItemSelectedGradientEnd { get { return sel; } }
+            public override Color SeparatorDark { get { return borda; } }
+            public override Color SeparatorLight { get { return fundo; } }
+            public override Color CheckBackground { get { return fundo; } }
+            public override Color CheckSelectedBackground { get { return sel; } }
+            public override Color CheckPressedBackground { get { return sel; } }
+        }
+    }
+}
