@@ -83,3 +83,7 @@ The build uses the C# compiler that already ships with Windows (`csc.exe` from .
 ## Requirements
 
 Windows 10 (version 1809 or later) or Windows 11. Screen recording with area selection needs Windows 11.
+
+## License
+
+[GPL-3.0](LICENSE)
