@@ -1,0 +1,1514 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.Globalization;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32;
+
+namespace IlhaDinamica
+{
+    enum Modo { Parada, Midia, Aviso, Aberta, Crono }
+
+    // A ilha: uma janela "em camadas" (layered) sem borda, sempre no topo, que nunca rouba o foco.
+    //
+    // Abas do navegador: enquanto fechada, a ilha deixa o clique passar e, com o mouse em cima,
+    // fica quase transparente (dá para ver e clicar a aba embaixo). Para abrir, encoste o mouse
+    // na borda de cima da tela, em cima da ilha. Opcional: "Reservar espaço no topo" (Faixa.cs).
+    //
+    // Fluidez: os quadros são feitos no ritmo do monitor (DwmFlush numa thread que só avisa a
+    // janela), e só enquanto alguma coisa se mexe. Parada, a ilha não gasta nada.
+    sealed class Ilha : Form
+    {
+        readonly Config cfg = Config.Carregar();
+        readonly Midia midia = new Midia();
+        readonly Privacidade priv = new Privacidade();
+        readonly Eventos eventos = new Eventos();
+        readonly bool recemInstalada;
+        Faixa faixa;
+        readonly Copiados copiados = new Copiados();
+        readonly Sistema sis = new Sistema();
+
+        // seções da ilha aberta, trocadas com a rodinha do mouse:
+        // agora (mídia ou relógio), copiados e prints, sistema e baterias, timer. Cada uma (menos
+        // a primeira) pode ser desligada no menu "Seções"; desligada, não gasta nada.
+        const int PAgora = 0, PCop = 1, PSis = 2, PTimer = 3;
+        int pagina, dirPag;
+        readonly Crono crono = new Crono();
+        readonly System.Windows.Forms.Timer tCrono = new System.Windows.Forms.Timer { Interval = 250 };
+        RectangleF barraHit, barraR; bool sobreBarra, arrastandoBarra; float barraFr;
+        double rodaAcum, rodaUltima, rodaTravaAte;
+        readonly Dictionary<int, ItemCopiado> btnItem = new Dictionary<int, ItemCopiado>();
+        int apertado = -1; Point apertadoEm; bool arrastando;
+
+        // animação: largura, altura, deslocamento vertical, transparência
+        readonly Mola mW = new Mola(124, 420, 0.72);
+        readonly Mola mH = new Mola(32, 420, 0.8);
+        readonly Mola mY = new Mola(-50, 300, 0.82);
+        readonly Mola mA = new Mola(0, 600, 1.0) { Eps = 0.003 };
+
+        float s = 1f;
+        N.RECT mon; IntPtr monH;
+        int cw, ch, winX, winY;
+        IntPtr telaDC, telaBmp, telaOld, telaBits;
+        Bitmap tela; Graphics g;
+        Font fTit, fSub, fMini, fRel, fIco, fIcoG;
+        readonly StringFormat sfE = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
+        readonly StringFormat sfD = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+        readonly StringFormat sfC = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+        readonly StringFormat sfM = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Near };
+        Font fAnel, fCard, fIcoM;
+
+        Modo modo = Modo.Parada; double modoDesde;
+        double fadeAtraso = 0.03, fadeDur = 0.13;   // entrada do conteúdo (a troca de seção usa uma mais rápida)
+        double trocaEm = -100, perdeuMidiaEm = -100; bool tinhaMidia;
+        string tituloAnterior = "", ultimoTitulo = "";
+        // translúcida: sem novidade por uns segundos, a ilha fechada fica com metade da opacidade
+        const double DescansoApos = 4, OpacidadeDescanso = 0.5;
+        double atividadeEm; bool descansando;
+        bool Descansando(double t) { return cfg.Translucida && !aberta && t - atividadeEm > DescansoApos; }
+        void Atividade() { atividadeEm = Agora; }   // troca de música: só um detalhe, sem mudar o tamanho
+        bool aberta, escondidaJogo, fantasma, menuAberto, janelaVisivel = true;
+        double naBorda = -1, saindo = -1, abertaDesde, bumpAte, proxTela, pausadoDesde = -100;
+        bool tocavaAntes, primeiraMidia = true;
+        int notif;
+        Aviso aviso;
+        RectangleF ultimoDesenho;
+
+        readonly List<RectangleF> btnR = new List<RectangleF>();
+        readonly List<Action> btnA = new List<Action>();
+        int hover = -1;
+
+        // ritmo dos quadros: 0 = parado, 1 = no ritmo do monitor, 2 = devagar (só o equalizador, ~30 qps)
+        const int WM_QUADRO = 0x8001;
+        volatile int ritmo; int pendente;
+        readonly AutoResetEvent acordar = new AutoResetEvent(false);
+        IntPtr hwnd;
+
+        readonly System.Windows.Forms.Timer tPoll = new System.Windows.Forms.Timer { Interval = 80 };
+        readonly System.Windows.Forms.Timer tSeg = new System.Windows.Forms.Timer { Interval = 1000 };
+        readonly Stopwatch rel = Stopwatch.StartNew();
+        double ultimo;
+
+        Bitmap capaFonte; readonly Dictionary<int, Bitmap> capaCache = new Dictionary<int, Bitmap>();
+
+        static readonly Color Laranja = Color.FromArgb(255, 159, 10), Verde = Color.FromArgb(48, 209, 88),
+            Cinza = Color.FromArgb(160, 160, 166), CinzaEsc = Color.FromArgb(112, 112, 118), Vermelho = Color.FromArgb(255, 69, 58);
+
+        const string GVideo = "\uE714";
+        readonly int tipoGravador = Gravador.Tipo();
+        bool gravandoBarra, foraDaCaptura;
+        const string GTimer = "\uE916", GVolta10 = "\uED3C", GFrente30 = "\uED3D", GFechar = "\uE711", GZerar = "\uE72C";
+        const string GMic = "", GCam = "", GOk = "", GInfo = "", GMusica = "";
+
+        double Agora { get { return rel.Elapsed.TotalSeconds; } }
+        static readonly uint meuPid = (uint)Process.GetCurrentProcess().Id;
+        float TopoIlha { get { return cfg.Estilo == 0 ? 6 * s : 0; } }
+
+        public Ilha(bool recemInstalada)
+        {
+            this.recemInstalada = recemInstalada;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            AutoScaleMode = AutoScaleMode.None;
+            Text = Program.NomeBonito;
+            tPoll.Tick += (a, b) => Vigiar();
+            tSeg.Tick += (a, b) => { if (aberta && pagina == PSis) sis.Amostrar(Agora, cfg.SecUso); Pedir(); };
+            tCrono.Tick += (a, b) => TickCrono();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= N.WS_EX_LAYERED | N.WS_EX_TOOLWINDOW | N.WS_EX_NOACTIVATE | N.WS_EX_TOPMOST | N.WS_EX_TRANSPARENT;
+                return cp;
+            }
+        }
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override void OnPaint(PaintEventArgs e) { }
+        protected override void OnPaintBackground(PaintEventArgs e) { }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Copiados.WM_CLIPBOARDUPDATE) { copiados.Avisado(); return; }
+            if (m.Msg == WM_QUADRO) { Interlocked.Exchange(ref pendente, 0); Quadro(); return; }
+            if (m.Msg == 0x0021) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE -> não ativar
+            base.WndProc(ref m);
+        }
+
+        // Modo de teste: desenha cada estado num PNG (IlhaDinamica.exe --retratos pasta).
+        public void Retratos(string pasta)
+        {
+            System.IO.Directory.CreateDirectory(pasta);
+            hwnd = Handle;
+            Reposicionar();
+            var capa = new Bitmap(160, 160);
+            using (var gg = Graphics.FromImage(capa))
+            using (var lb = new LinearGradientBrush(new Rectangle(0, 0, 160, 160), Color.FromArgb(255, 70, 120), Color.FromArgb(90, 40, 200), 45f))
+                gg.FillRectangle(lb, 0, 0, 160, 160);
+            midia.Simular("Blinding Lights", "The Weeknd", "Spotify", capa, Color.FromArgb(255, 110, 160), true, 200, 71);
+            double conteudo = 1;
+            Action<string> foto = nome =>
+            {
+                AtualizarAlvo();
+                foreach (var m in new[] { mW, mH, mY, mA }) { m.X = m.Alvo; m.V = 0; }
+                modoDesde = Agora - 0.03 - 0.13 * (1 - conteudo) - (conteudo >= 1 ? 1 : 0);
+                ultimoDesenho = new RectangleF(0, 0, cw, ch);
+                Desenhar();
+                tela.Save(System.IO.Path.Combine(pasta, nome + ".png"), ImageFormat.Png);
+            };
+            mY.Alvo = 0; mA.Alvo = 1;
+            midia.Tem = false; foto("1_parada");
+            notif = 1; priv.Mic = new List<string> { "Discord" }; foto("2_parada_pontos");
+            notif = 0; priv.Mic = new List<string>(); midia.Tem = true; foto("3_tocando");
+            aviso = new Aviso { UsaCapa = true, T1 = midia.Titulo, T2 = midia.Artista, DuasLinhas = true, Ate = Agora + 9 }; foto("4_aviso_musica");
+            MostrarAviso(GMic, Laranja, "Microfone ligado", "Discord"); foto("5_aviso_mic");
+            aviso = null; aberta = true; foto("6_aberta_midia");
+            conteudo = 0.5; foto("6b_aberta_meio_fade"); conteudo = 1;
+            midia.Tem = false; notif = 2; priv.Mic = new List<string> { "Discord" }; foto("7_aberta_relogio");
+            cfg.Estilo = 1; aberta = false; midia.Tem = true; foto("8_colada_tocando");
+            aberta = true; foto("9_colada_aberta");
+            cfg.SecCopiados = cfg.SecUso = cfg.SecBaterias = cfg.SecTimer = true;
+            cfg.Estilo = 0; aberta = true; midia.Tem = true; pagina = PCop; foto("10_secao_copiados_vazia");
+            var print = new Bitmap(320, 200);
+            using (var gp = Graphics.FromImage(print)) { gp.Clear(Color.FromArgb(32, 33, 36)); gp.FillRectangle(Brushes.SteelBlue, 20, 20, 140, 90); gp.FillRectangle(Brushes.Gainsboro, 180, 30, 110, 12); gp.FillRectangle(Brushes.Gray, 180, 52, 90, 10); }
+            copiados.Itens.Add(new ItemCopiado { Texto = "git commit -m \"feature: ilha dinâmica com seções\"" });
+            copiados.Itens.Add(new ItemCopiado { Imagem = true, Base = Copiados.Miniatura(print, 160) });
+            copiados.Itens.Add(new ItemCopiado { Texto = "Reunião amanhã às 15h, sala 3. Levar o relatório impresso e o pendrive." });
+            copiados.Itens.Add(new ItemCopiado { Imagem = true, Base = Copiados.Miniatura(capa, 160) });
+            copiados.Itens.Add(new ItemCopiado { Texto = "https://github.com/" });
+            copiados.Itens.Add(new ItemCopiado { Texto = "sexto item" });
+            cfg.Gravar = true;
+            copiados.Itens.Insert(0, new ItemCopiado { Video = true, Base = Copiados.Miniatura(print, 160) });
+            foto("11_secao_copiados");
+            pagina = PSis; sis.Cpu = 12; sis.Ram = 48; sis.Gpu = 31; sis.GpuTemp = 52; sis.BateriasLidas = true; foto("12_secao_sistema_sem_bateria");
+            sis.Baterias = new List<Bateria> { new Bateria { Nome = "WH-1000XM5", Pct = 80, Glifo = "\uE7F6" }, new Bateria { Nome = "Controle Xbox", Pct = 15, Glifo = "\uE7FC" } };
+            foto("13_secao_sistema");
+            cfg.SecUso = false; foto("13b_so_baterias"); cfg.SecUso = true;
+            pagina = PTimer; foto("14_timer_vazio");
+            crono.Somar(TimeSpan.FromMinutes(5)); crono.TimerPlayPausa(); foto("15_timer_andando");
+            crono.ModoTimer = false; crono.CronoPlayPausa(); foto("16_cronometro");
+            pagina = PAgora; aberta = false; foto("17_compacta_timer");
+            crono.TimerZerar(); crono.CronoZerar(); crono.ModoTimer = true;
+            notif = 1; foto("18_compacta_tocando_ponto"); notif = 0;
+            midia.Simular("Um título bem comprido que não cabe inteiro na ilha", "Artista", "Chrome", capa, Color.FromArgb(255, 110, 160), true, 200, 71);
+            foto("19_compacta_titulo_longo");
+            tituloAnterior = "Blinding Lights";
+            foreach (var q in new[] { 0.08, 0.2, 0.32 }) { trocaEm = Agora - q; foto("19_troca_" + (int)(q * 100)); }
+            midia.Simular(Midia.LinhaTeste("primeira linha do tweet\n\nsegunda linha 🔊\r\nterceira"), "Usuário", "Chrome", capa, Color.FromArgb(255, 110, 160), true, 30, 5);
+            trocaEm = -100; foto("19b_titulo_com_quebras"); aberta = true; foto("19c_aberta_titulo_com_quebras"); aberta = false;
+            trocaEm = -100;
+            aberta = true; sobreBarra = true; foto("20_aberta_barra_grossa"); sobreBarra = false;
+            midia.Simular("Blinding Lights", "The Weeknd", "Spotify", capa, Color.FromArgb(255, 110, 160), true, 200, 71);
+            pagina = 0;
+
+            // leitura de verdade (CPU, RAM, GPU, baterias) e quanto os contadores de GPU pesam
+            var sis2 = new Sistema();
+            var pr = Process.GetCurrentProcess(); pr.Refresh(); long m0 = pr.PrivateMemorySize64;
+            sis2.LerBat = true; sis2.Amostrar(0, true); Thread.Sleep(1000); sis2.Amostrar(1, true);
+            pr.Refresh(); long m1 = pr.PrivateMemorySize64;
+            var espera = Stopwatch.StartNew();
+            while ((!sis2.BateriasLidas || sis2.GpuTemp < 0) && espera.ElapsedMilliseconds < 5000) { Application.DoEvents(); Thread.Sleep(20); }
+            sis2.TalvezLiberar(100);
+            pr.Refresh(); long m2 = pr.PrivateMemorySize64;
+            var bats = new List<string>(); foreach (var b in sis2.Baterias) bats.Add(b.Nome + " " + b.Pct + "%");
+            System.IO.File.WriteAllText(System.IO.Path.Combine(pasta, "sistema.txt"), string.Format(
+                "CPU {0}% RAM {1}% GPU {2}% {3}C | baterias ({4} ms): {5} | memoria +{6} MB com os contadores de GPU, depois de liberar {7:+0;-0} MB",
+                sis2.Cpu, sis2.Ram, sis2.Gpu, sis2.GpuTemp, espera.ElapsedMilliseconds, bats.Count == 0 ? "nenhuma" : string.Join(", ", bats),
+                (m1 - m0) / 1048576, (m2 - m0) / 1048576));
+
+            cfg.Estilo = 0; aberta = false; AtualizarAlvo(); foreach (var m in new[] { mW, mH, mY, mA }) { m.X = m.Alvo; m.V = 0; }
+            var cr = Stopwatch.StartNew(); for (int i = 0; i < 300; i++) Desenhar();
+            System.IO.File.WriteAllText(System.IO.Path.Combine(pasta, "tempo.txt"), (cr.Elapsed.TotalMilliseconds / 300).ToString("0.000") + " ms por quadro (compacta tocando)");
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            hwnd = Handle;
+            var t = new Thread(LacoRitmo) { IsBackground = true, Name = "ritmo", Priority = ThreadPriority.AboveNormal };
+            t.Start();
+
+            faixa = new Faixa();
+            sis.Mudou += () => { if (aberta && pagina == PSis) AtualizarAlvo(); };
+            copiados.Mudou += () => { if (aberta && pagina == PCop) AtualizarAlvo(); };
+            if (cfg.SecCopiados) copiados.Iniciar(this);
+            // teste: ILHA_TESTE_GRAVACAO=1 já começa esperando um vídeo novo em Vídeos, sem abrir o gravador
+            if (cfg.SecCopiados && Environment.GetEnvironmentVariable("ILHA_TESTE_GRAVACAO") != null) { Capturavel(false); copiados.EsperarGravacao(); }
+            sis.LerBat = cfg.SecBaterias;
+            copiados.GravacaoPronta += it =>
+            {
+                gravandoBarra = false;
+                Capturavel(true);
+                MostrarAviso(GVideo, Color.White, "Gravação salva", "está em Copiados");
+            };
+            crono.Acabou += () =>
+            {
+                MostrarAviso(GTimer, Laranja, "Timer acabou", Tempo(crono.Duracao));
+                aviso.Ate = Agora + 6;
+                bumpAte = Agora + 0.4;
+                AtualizarAlvo();
+            };
+            Reposicionar();
+            SystemEvents.DisplaySettingsChanged += (a, b) => BeginInvoke((Action)Reposicionar);
+            Application.ApplicationExit += (a, b) => { if (faixa != null) faixa.Remover(); };
+
+            midia.Mudou += MidiaMudou;
+            midia.Iniciar();
+
+            priv.Mudou += (novosMic, novosCam) =>
+            {
+                if (novosMic.Count > 0) MostrarAviso(GMic, Laranja, "Microfone ligado", string.Join(", ", novosMic));
+                else if (novosCam.Count > 0) MostrarAviso(GCam, Verde, "Câmera ligada", string.Join(", ", novosCam));
+                AtualizarAlvo();
+            };
+            priv.Iniciar();
+
+            eventos.PrimeiroPlano += () =>
+            {
+                N.SetWindowPos(hwnd, (IntPtr)(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);   // continuar por cima
+                proxTela = 0;
+            };
+            eventos.Notificacao += () =>
+            {
+                Atividade();
+                notif++;
+                if (!aberta) bumpAte = Agora + 0.4;
+                AtualizarAlvo();
+            };
+            eventos.Iniciar();
+
+            if (recemInstalada) MostrarAviso(GOk, Color.White, "Ilha Dinâmica instalada", "encoste o mouse no topo para abrir");
+
+            mY.Alvo = 0; mA.Alvo = 1;   // entra descendo
+            AtualizarAlvo();
+            tPoll.Start();
+
+            var enxugar = new System.Windows.Forms.Timer { Interval = 12000 };
+            enxugar.Tick += (a, b) => { enxugar.Stop(); enxugar.Dispose(); N.Enxugar(); };
+            var bat = new System.Windows.Forms.Timer { Interval = 4000 };
+            bat.Tick += (a, b) => { bat.Interval = 20000; if (!escondidaJogo && cfg.SecBaterias) sis.Preaquecer(); };
+            bat.Start();
+            enxugar.Start();
+        }
+
+        // chamado pelo Program quando outra cópia é aberta
+        public void JaRodando() { MostrarAviso(GInfo, Color.White, "A ilha já está rodando", "encoste o mouse no topo para abrir"); }
+
+        // ---------- posição e tela ----------
+
+        void Reposicionar()
+        {
+            monH = N.MonitorFromPoint(new N.PONTO(0, 0), 1);
+            var mi = new N.MONINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(N.MONINFO)) };
+            N.GetMonitorInfo(monH, ref mi);
+            mon = mi.rcMonitor;
+            uint dx = 96, dy;
+            try { N.GetDpiForMonitor(monH, 0, out dx, out dy); } catch { }
+            s = dx / 96f;
+
+            cw = (int)(460 * s); ch = (int)(220 * s);
+            winX = mon.L + (mon.R - mon.L - cw) / 2;
+            winY = mon.T;
+
+            LiberarTela();
+            IntPtr scr = N.GetDC(IntPtr.Zero);
+            var bmi = new N.BMIH { biSize = 40, biWidth = cw, biHeight = -ch, biPlanes = 1, biBitCount = 32 };
+            telaBmp = N.CreateDIBSection(scr, ref bmi, 0, out telaBits, IntPtr.Zero, 0);
+            telaDC = N.CreateCompatibleDC(scr);
+            telaOld = N.SelectObject(telaDC, telaBmp);
+            N.ReleaseDC(IntPtr.Zero, scr);
+            tela = new Bitmap(cw, ch, cw * 4, PixelFormat.Format32bppPArgb, telaBits);
+            g = Graphics.FromImage(tela);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;          // bordas e imagens alinhadas ao pixel
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;   // o texto é sempre sobre o preto opaco
+            ultimoDesenho = new RectangleF(0, 0, cw, ch);
+
+            Fontes();
+            LimparCapas();
+            Bounds = new Rectangle(winX, winY, cw, ch);
+            AplicarFaixa();
+            Pedir();
+        }
+
+        void AplicarFaixa()
+        {
+            if (faixa == null) return;
+            int alt = (int)Math.Ceiling((cfg.Estilo == 0 ? 6 + 32 + 6 : 32 + 2) * s);
+            faixa.Aplicar(cfg.ReservarTopo, mon, alt);
+        }
+
+        void LiberarTela()
+        {
+            if (g != null) { g.Dispose(); g = null; }
+            if (tela != null) { tela.Dispose(); tela = null; }
+            if (telaDC != IntPtr.Zero) { N.SelectObject(telaDC, telaOld); N.DeleteDC(telaDC); telaDC = IntPtr.Zero; }
+            if (telaBmp != IntPtr.Zero) { N.DeleteObject(telaBmp); telaBmp = IntPtr.Zero; }
+        }
+
+        void Fontes()
+        {
+            fTit = new Font("Segoe UI Semibold", 14f * s, GraphicsUnit.Pixel);
+            fSub = new Font("Segoe UI", 13f * s, GraphicsUnit.Pixel);
+            fMini = new Font("Segoe UI", 12f * s, GraphicsUnit.Pixel);
+            fRel = new Font("Segoe UI Semilight", 36f * s, GraphicsUnit.Pixel);
+            fIco = FonteIcone(16f * s);
+            fIcoG = FonteIcone(22f * s);
+            fAnel = new Font("Segoe UI Semibold", 12.5f * s, GraphicsUnit.Pixel);
+            fCard = new Font("Segoe UI", 11f * s, GraphicsUnit.Pixel);
+            fIcoM = FonteIcone(19f * s);
+        }
+
+        static Font FonteIcone(float px)
+        {
+            var f = new Font("Segoe Fluent Icons", px, GraphicsUnit.Pixel);
+            if (f.Name == "Segoe Fluent Icons") return f;
+            f.Dispose();
+            return new Font("Segoe MDL2 Assets", px, GraphicsUnit.Pixel);
+        }
+
+        // ---------- estado ----------
+
+        void MidiaMudou(bool trocou)
+        {
+            if (trocou || midia.Tocando != tocavaAntes) Atividade();   // música nova, play ou pausa
+            if (!midia.Tocando && tocavaAntes) pausadoDesde = Agora;
+            tocavaAntes = midia.Tocando;
+            if (trocou && !primeiraMidia && midia.Titulo.Length > 0)
+            {
+                // música nova: o nome antigo sai para o lado e o novo entra; a ilha estica de leve e volta
+                // título que muda duas vezes seguidas (alguns sites mandam aos pedaços): a animação
+                // não recomeça, só o texto novo continua entrando
+                if (Agora - trocaEm > 0.5) { tituloAnterior = ultimoTitulo; trocaEm = Agora; }
+                if (!aberta && modo == Modo.Midia) bumpAte = Agora + 0.22;
+            }
+            if (midia.Titulo.Length > 0) ultimoTitulo = midia.Titulo;
+            if (!midia.Tem && tinhaMidia) perdeuMidiaEm = Agora;
+            tinhaMidia = midia.Tem;
+            if (midia.Tem) primeiraMidia = false;
+            AtualizarAlvo();
+        }
+
+        void MostrarAviso(string glifo, Color cor, string t1, string t2)
+        {
+            aviso = new Aviso { Glifo = glifo, CorGlifo = cor, T1 = t1, T2 = t2, Ate = Agora + 3.0 };
+            AtualizarAlvo();
+        }
+
+        // um sumiço curto da sessão (trocando de vídeo, por exemplo) não encolhe a ilha
+        bool MidiaVisivel { get { return (midia.Tem && (midia.Tocando || Agora - pausadoDesde < 20)) || Agora - perdeuMidiaEm < 2.5; } }
+
+        int Pontos() { return (priv.Mic.Count > 0 ? 1 : 0) + (priv.Cam.Count > 0 ? 1 : 0) + (notif > 0 ? 1 : 0); }
+
+        void AtualizarAlvo()
+        {
+            double t = Agora;
+            Modo novo; double w, h;
+            if (aberta) { novo = Modo.Aberta; TamanhoAberta(out w, out h); }
+            else if (aviso != null && t < aviso.Ate) { novo = Modo.Aviso; TamanhoAviso(out w, out h); }
+            else if (crono.Andando && cfg.SecTimer) { novo = Modo.Crono; w = 150; h = 32; }
+            else if (MidiaVisivel) { novo = Modo.Midia; w = LarguraCompacta(); h = 32; }
+            else { novo = Modo.Parada; w = 124; h = 32; }
+            if (novo != Modo.Aberta && t < bumpAte) w += novo == Modo.Midia ? Math.Round(w * 0.08) : 20;
+            if (novo != modo) { modo = novo; modoDesde = t; fadeAtraso = 0.03; fadeDur = 0.13; hover = -1; atividadeEm = t; }
+            if (t < bumpAte) atividadeEm = Math.Max(atividadeEm, t);
+            descansando = Descansando(t);
+            mH.K = aberta ? 650 : 420;   // aberta: troca de altura entre seções mais rápida
+
+            mW.Alvo = w; mH.Alvo = h;
+            bool vazia = cfg.EsconderParada && novo == Modo.Parada && Pontos() == 0;
+            if (escondidaJogo)
+            {
+                mY.K = 260; mY.Z = 1.0; mA.K = 220;
+                mY.Alvo = -(h + 20); mA.Alvo = 0;
+            }
+            else
+            {
+                mY.K = 300; mY.Z = 0.82;
+                mY.Alvo = 0;
+                mA.Alvo = vazia && !aberta ? 0 : (fantasma && !aberta ? 0.12 : (descansando ? OpacidadeDescanso : 1));
+                // clarear sozinha é devagar (~0,8 s); voltar ao normal, mouse em cima ou abrir é rápido
+                mA.K = descansando && !fantasma && mA.Alvo > 0 ? 45 : 600;
+                if (!janelaVisivel) { N.ShowWindow(hwnd, 4); janelaVisivel = true; }
+            }
+            tSeg.Enabled = aberta;
+            int iv = aberta && pagina == PTimer && !crono.ModoTimer && crono.CronoAndando ? 100 : 250;
+            if (tCrono.Interval != iv) tCrono.Interval = iv;
+            if (tCrono.Enabled != crono.Andando) tCrono.Enabled = crono.Andando;
+            Pedir();
+        }
+
+        // o timer/cronômetro andando: confere o fim e redesenha (só o número muda)
+        void TickCrono()
+        {
+            crono.Verificar();
+            if (!crono.Andando) { AtualizarAlvo(); return; }
+            if (janelaVisivel && (modo == Modo.Crono || (aberta && pagina == PTimer))) Pedir();
+        }
+
+        List<int> Paginas()
+        {
+            var l = new List<int> { PAgora };
+            if (cfg.SecCopiados) l.Add(PCop);
+            if (cfg.SecUso || cfg.SecBaterias) l.Add(PSis);
+            if (cfg.SecTimer) l.Add(PTimer);
+            return l;
+        }
+
+        // liga/desliga o trabalho de cada seção conforme o menu "Seções"
+        void AplicarSecoes()
+        {
+            if (cfg.SecCopiados && !copiados.Ativo) copiados.Iniciar(this);
+            else if (!cfg.SecCopiados && copiados.Ativo) copiados.Parar();
+            sis.LerBat = cfg.SecBaterias;
+            if (cfg.SecBaterias) sis.Preaquecer(); else sis.EsquecerBaterias();
+            if (!cfg.SecUso) sis.TalvezLiberar(double.MaxValue);   // fecha os contadores de GPU na hora
+            if (!cfg.SecTimer) { crono.TimerZerar(); crono.CronoZerar(); }
+            if (!Paginas().Contains(pagina)) { pagina = PAgora; dirPag = 0; }
+            AtualizarAlvo();
+            N.Enxugar();
+        }
+
+        // ilha compacta tocando: capa redonda + nome da música + equalizador. Largura fixa, para
+        // a ilha não crescer nem encolher quando troca a música (título comprido termina em "…").
+        double LarguraCompacta() { return 250; }
+
+        void TamanhoAberta(out double w, out double h)
+        {
+            if (pagina == PCop) { w = 400; h = copiados.Itens.Count > 0 ? 126 : 100; return; }
+            if (pagina == PSis)
+            {
+                w = 400; h = 42 + (cfg.SecUso ? 76 : 0) + (cfg.SecBaterias ? 26 * Math.Max(1, Math.Min(4, sis.Baterias.Count)) : 0) + 16;
+                return;
+            }
+            if (pagina == PTimer) { w = 400; h = crono.ModoTimer ? 142 : 104; return; }
+            if (midia.Tem) { w = 400; h = midia.TemTempo ? 166 : 136; return; }
+            int linhas = (priv.Mic.Count > 0 ? 1 : 0) + (priv.Cam.Count > 0 ? 1 : 0) + (notif > 0 ? 1 : 0);
+            w = 320; h = 100 + linhas * 26;
+        }
+
+        void TamanhoAviso(out double w, out double h)
+        {
+            var a = aviso;
+            float t1 = Medir(a.T1, fTit) / s, t2 = string.IsNullOrEmpty(a.T2) ? 0 : Medir(a.T2, fSub) / s;
+            if (a.DuasLinhas) { h = 56; w = 10 + 38 + 12 + Math.Max(t1, t2) + 22; }
+            else { h = 38; w = 16 + 20 + 10 + t1 + (t2 > 0 ? 6 + t2 : 0) + 20; }
+            w = Math.Max(200, Math.Min(400, w));
+        }
+
+        float Medir(string t, Font f)
+        {
+            if (string.IsNullOrEmpty(t)) return 0;
+            return g.MeasureString(t, f, PointF.Empty, StringFormat.GenericTypographic).Width;
+        }
+
+        // ---------- vigia (mouse, tela cheia, tempos) ----------
+
+        void Vigiar()
+        {
+            double t = Agora;
+            if (!(aberta && pagina == PSis)) sis.TalvezLiberar(t);
+
+            if (t >= proxTela)
+            {
+                proxTela = t + 0.8;
+                bool cheia = TelaCheia();
+                if (cheia != escondidaJogo)
+                {
+                    escondidaJogo = cheia;
+                    if (cheia) { aberta = false; fantasma = false; Atravessar(true); }
+                    AtualizarAlvo();
+                }
+            }
+
+            if (aviso != null && t >= aviso.Ate) { aviso = null; AtualizarAlvo(); }
+            if (Descansando(t) != descansando) AtualizarAlvo();
+            if (foraDaCaptura && !copiados.EsperandoGravacao) { Capturavel(true); gravandoBarra = false; }
+            if (bumpAte > 0 && t >= bumpAte) { bumpAte = 0; AtualizarAlvo(); }
+            if (modo == Modo.Midia && !MidiaVisivel) AtualizarAlvo();
+
+            N.PONTO p; N.GetCursorPos(out p);
+            bool perto = p.Y < winY + ch + 120 * s && p.X > winX - 120 * s && p.X < winX + cw + 120 * s;
+            tPoll.Interval = perto ? 30 : 150;
+            if (escondidaJogo) { naBorda = -1; return; }
+
+            RectangleF r = RetanguloAlvo();
+            r.Offset(winX, winY);
+            if (!aberta)
+            {
+                bool botao = (N.GetAsyncKeyState(0x01) & 0x8000) != 0 || (N.GetAsyncKeyState(0x02) & 0x8000) != 0;
+                bool borda = p.Y <= mon.T + 1 && p.X >= r.X - 6 * s && p.X <= r.Right + 6 * s;
+                var sobre = r; sobre.Inflate(3 * s, 3 * s);
+                bool fant = sobre.Contains(p.X, p.Y) && !borda;
+                if (fant != fantasma) { fantasma = fant; AtualizarAlvo(); }
+
+                if (borda && !botao)
+                {
+                    if (naBorda < 0) naBorda = t;
+                    else if (t - naBorda >= 0.22) Abrir();
+                }
+                else naBorda = -1;
+            }
+            else
+            {
+                r.Inflate(16 * s, 16 * s);
+                if (!r.Contains(p.X, p.Y) && !menuAberto && !arrastando && !arrastandoBarra)
+                {
+                    if (saindo < 0) saindo = t;
+                    else if (t - saindo >= 0.25) Fechar();
+                }
+                else saindo = -1;
+            }
+        }
+
+        void Abrir()
+        {
+            aberta = true; fantasma = false; naBorda = -1; saindo = -1; abertaDesde = Agora; pagina = 0; dirPag = 0;
+            Atravessar(false);
+            AtualizarAlvo();
+        }
+
+        // a ilha some das gravações de tela enquanto uma gravação que ela mesma abriu está rolando
+        void Capturavel(bool sim)
+        {
+            if (foraDaCaptura == !sim) return;
+            foraDaCaptura = !sim;
+            try { N.SetWindowDisplayAffinity(hwnd, sim ? 0u : 0x11u); } catch { }
+        }
+
+        void IniciarGravacao()
+        {
+            int tipo = tipoGravador;
+            if (tipo == Gravador.Nenhum) return;
+            Fechar();
+            if (tipo == Gravador.BarraDeJogo && gravandoBarra)
+            {
+                gravandoBarra = false;   // Barra de Jogo: o mesmo atalho para a gravação
+                Gravador.Abrir(tipo);
+                return;
+            }
+            Capturavel(false);
+            copiados.EsperarGravacao();
+            if (tipo == Gravador.BarraDeJogo) gravandoBarra = true;
+            var t = new System.Windows.Forms.Timer { Interval = 150 };   // deixa a ilha fechar antes
+            t.Tick += (a, b) => { t.Stop(); t.Dispose(); Gravador.Abrir(tipo); };
+            t.Start();
+        }
+
+        void Fechar()
+        {
+            Atividade();   // acabou de usar: fica normal mais uns segundos antes de clarear
+            sis.TalvezLiberar(double.MaxValue);   // fecha os contadores de GPU e devolve a memória já ao fechar
+            aberta = false; saindo = -1; pagina = 0; dirPag = 0; apertado = -1;
+            if (Agora - abertaDesde > 0.6) notif = 0;   // viu a bolinha: some
+            Atravessar(true);
+            Cursor = Cursors.Default;
+            AtualizarAlvo();
+        }
+
+        void Atravessar(bool sim)
+        {
+            int ex = N.GetWindowLong(hwnd, N.GWL_EXSTYLE);
+            ex = sim ? ex | N.WS_EX_TRANSPARENT : ex & ~N.WS_EX_TRANSPARENT;
+            N.SetWindowLong(hwnd, N.GWL_EXSTYLE, ex);
+        }
+
+        // Jogo ou vídeo em tela cheia no monitor da ilha.
+        bool TelaCheia()
+        {
+            IntPtr fg = N.GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg == hwnd) return false;
+            string cl = N.Classe(fg);
+            if (cl == "Progman" || cl == "WorkerW" || cl == "Shell_TrayWnd" || cl == "Shell_SecondaryTrayWnd" ||
+                cl == "Windows.UI.Core.CoreWindow" || cl == "XamlExplorerHostIslandWindow") return false;
+            uint pid; N.GetWindowThreadProcessId(fg, out pid);
+            if (pid == meuPid) return false;
+            if (N.MonitorFromWindow(fg, 2) != monH) return false;
+
+            int st;
+            if (N.SHQueryUserNotificationState(out st) == 0 && st == 3) return true;   // Direct3D em tela cheia exclusiva
+
+            N.RECT r; if (!N.GetWindowRect(fg, out r)) return false;
+            bool cobre = r.L <= mon.L && r.T <= mon.T && r.R >= mon.R && r.B >= mon.B;
+            if (!cobre) return false;
+            int estilo = N.GetWindowLong(fg, N.GWL_STYLE);
+            if (N.IsZoomed(fg) && (estilo & N.WS_CAPTION) == N.WS_CAPTION) return false;   // janela maximizada normal
+            return true;
+        }
+
+        // ---------- mouse ----------
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (arrastandoBarra) { barraFr = FracaoBarra(e.X); Pedir(); return; }
+            bool sb = barraHit.Contains(e.X, e.Y);
+            if (sb != sobreBarra) { sobreBarra = sb; Cursor = sb ? Cursors.Hand : Cursors.Default; Pedir(); }
+            int h = -1;
+            for (int i = 0; i < btnR.Count; i++) if (btnR[i].Contains(e.X, e.Y)) { h = i; break; }
+            if (h != hover) { hover = h; Cursor = h >= 0 || sobreBarra ? Cursors.Hand : Cursors.Default; Pedir(); }
+
+            // arrastar um copiado para outro programa
+            if (e.Button == MouseButtons.Left && apertado >= 0 && !arrastando && btnItem.ContainsKey(apertado) &&
+                (Math.Abs(e.X - apertadoEm.X) > SystemInformation.DragSize.Width || Math.Abs(e.Y - apertadoEm.Y) > SystemInformation.DragSize.Height))
+            {
+                var it = btnItem[apertado];
+                apertado = -1;
+                var d = copiados.Dados(it);
+                if (d == null) return;
+                arrastando = true;
+                try { DoDragDrop(d, DragDropEffects.Copy); } catch { }
+                arrastando = false;
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { if (hover != -1 || sobreBarra) { hover = -1; sobreBarra = false; Pedir(); } }
+
+        float FracaoBarra(int x) { return barraR.Width > 0 ? Math.Max(0, Math.Min(1, (x - barraR.X) / barraR.Width)) : 0; }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            apertado = -1;
+            if (!aberta || e.Button != MouseButtons.Left) return;
+            if (barraHit.Contains(e.X, e.Y)) { arrastandoBarra = true; barraFr = FracaoBarra(e.X); Pedir(); return; }
+            for (int i = 0; i < btnR.Count; i++) if (btnR[i].Contains(e.X, e.Y)) { apertado = i; apertadoEm = e.Location; break; }
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (!aberta) return;
+            if (e.Button == MouseButtons.Right) { Menu_(); return; }
+            if (e.Button != MouseButtons.Left) return;
+            if (arrastandoBarra)
+            {
+                arrastandoBarra = false;
+                midia.Buscar(TimeSpan.FromSeconds(midia.Duracao.TotalSeconds * barraFr));
+                Pedir();
+                return;
+            }
+            int i = apertado; apertado = -1;
+            if (i >= 0 && i < btnR.Count && btnR[i].Contains(e.X, e.Y)) { var a = btnA[i]; a(); Pedir(); }
+        }
+
+        // rodinha: troca de seção (um "degrau" por vez, com uma trava curta para não pular várias)
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            if (!aberta) return;
+            double t = Agora;
+            if (t - rodaUltima > 0.25) rodaAcum = 0;
+            rodaUltima = t;
+            rodaAcum += e.Delta;
+            if (Math.Abs(rodaAcum) < 100 || t < rodaTravaAte) return;
+            int d = rodaAcum < 0 ? 1 : -1;
+            rodaAcum = 0; rodaTravaAte = t + 0.12;
+            var lista = Paginas();
+            int idx = Math.Max(0, lista.IndexOf(pagina));
+            if (lista.Count < 2) { mH.V += d * 70; Pedir(); return; }   // uma seção só: só um quique
+            int ni = (idx + d + lista.Count) % lista.Count;   // dá a volta: da primeira para a última e vice-versa
+            pagina = lista[ni]; dirPag = d; modoDesde = t; fadeAtraso = 0; fadeDur = 0.09; hover = -1; apertado = -1; sobreBarra = false; barraHit = RectangleF.Empty;
+            if (pagina == PSis) sis.Amostrar(t, cfg.SecUso);
+            AtualizarAlvo();
+        }
+
+        void Menu_()
+        {
+            var m = new ContextMenuStrip { Renderer = new MenuEscuro(), ShowImageMargin = true, Font = new Font("Segoe UI", 9f) };
+            var ilha = new ToolStripMenuItem("Ilha flutuante") { Checked = cfg.Estilo == 0 };
+            ilha.Click += (a, b) => { cfg.Estilo = 0; cfg.Salvar(); AplicarFaixa(); AtualizarAlvo(); };
+            var topo = new ToolStripMenuItem("Colada no topo") { Checked = cfg.Estilo == 1 };
+            topo.Click += (a, b) => { cfg.Estilo = 1; cfg.Salvar(); AplicarFaixa(); AtualizarAlvo(); };
+            var res = new ToolStripMenuItem("Reservar espaço no topo (como no Mac)") { Checked = cfg.ReservarTopo };
+            res.Click += (a, b) => { cfg.ReservarTopo = !cfg.ReservarTopo; cfg.Salvar(); AplicarFaixa(); };
+            var secoes = new ToolStripMenuItem("Seções");
+            secoes.DropDown.Renderer = new MenuEscuro();
+            Action<string, Func<bool>, Action<bool>> opc = (nome, ler, gravar) =>
+            {
+                var it = new ToolStripMenuItem(nome) { Checked = ler() };
+                it.Click += (a, b) => { gravar(!ler()); cfg.Salvar(); AplicarSecoes(); };
+                secoes.DropDownItems.Add(it);
+            };
+            opc("Copiados (textos, imagens e prints)", () => cfg.SecCopiados, v => cfg.SecCopiados = v);
+            opc("Uso do PC (CPU, RAM, GPU)", () => cfg.SecUso, v => cfg.SecUso = v);
+            opc("Bateria dos dispositivos", () => cfg.SecBaterias, v => cfg.SecBaterias = v);
+            opc("Timer e cronômetro", () => cfg.SecTimer, v => cfg.SecTimer = v);
+            var grv = new ToolStripMenuItem("Botão de gravar tela (em Copiados)") { Checked = cfg.Gravar && tipoGravador != Gravador.Nenhum, Enabled = cfg.SecCopiados };
+            grv.Click += (a, b) =>
+            {
+                if (!cfg.Gravar)
+                {
+                    if (tipoGravador == Gravador.Nenhum)
+                    {
+                        MessageBox.Show("Este Windows não tem um gravador de tela que a ilha consiga usar.", Program.NomeBonito, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
+                    if (tipoGravador == Gravador.BarraDeJogo && MessageBox.Show(
+                        "Este PC não tem a gravação da Ferramenta de Captura (ela é do Windows 11).\n\n" +
+                        "A ilha vai usar a Barra de Jogo do Windows (Win+Alt+R). Ela grava a janela que estiver na frente, " +
+                        "sem escolher um pedaço da tela, e precisa estar ligada em Configurações > Jogos > Xbox Game Bar. " +
+                        "Para parar a gravação, clique no botão de novo.\n\nLigar mesmo assim?",
+                        Program.NomeBonito, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+                }
+                cfg.Gravar = !cfg.Gravar; cfg.Salvar();
+                if (!cfg.Gravar) { copiados.PararGravacao(); gravandoBarra = false; }
+                AtualizarAlvo();
+            };
+            secoes.DropDownItems.Add(new ToolStripSeparator());
+            secoes.DropDownItems.Add(grv);
+            var trn = new ToolStripMenuItem("Ficar translúcida quando parada") { Checked = cfg.Translucida };
+            trn.Click += (a, b) => { cfg.Translucida = !cfg.Translucida; cfg.Salvar(); Atividade(); AtualizarAlvo(); };
+            var esc = new ToolStripMenuItem("Esconder quando não houver nada") { Checked = cfg.EsconderParada };
+            esc.Click += (a, b) => { cfg.EsconderParada = !cfg.EsconderParada; cfg.Salvar(); AtualizarAlvo(); };
+            var ini = new ToolStripMenuItem("Iniciar com o Windows") { Checked = Config.IniciaComWindows };
+            ini.Click += (a, b) => { Config.IniciaComWindows = !Config.IniciaComWindows; };
+            var des = new ToolStripMenuItem("Desinstalar…") { Enabled = Program.Instalada };
+            des.Click += (a, b) => { try { Process.Start(Application.ExecutablePath, "--desinstalar"); } catch { } };
+            var sair = new ToolStripMenuItem("Sair");
+            sair.Click += (a, b) => Application.Exit();
+            m.Items.AddRange(new ToolStripItem[] { ilha, topo, res, new ToolStripSeparator(), secoes, trn, esc, ini, new ToolStripSeparator(), des, sair });
+            menuAberto = true;
+            m.Closed += (a, b) => { menuAberto = false; BeginInvoke((Action)(() => m.Dispose())); };
+            m.Show(Cursor.Position);
+        }
+
+        // ---------- ritmo e animação ----------
+
+        // Thread que só marca o tempo: espera o próximo quadro do monitor e avisa a janela.
+        void LacoRitmo()
+        {
+            while (true)
+            {
+                int r = ritmo;
+                if (r == 0) { acordar.WaitOne(); continue; }
+                if (r == 1) { if (N.DwmFlush() != 0) Thread.Sleep(6); }
+                else acordar.WaitOne(33);
+                if (Interlocked.Exchange(ref pendente, 1) == 0)
+                    if (!N.PostMessage(hwnd, WM_QUADRO, IntPtr.Zero, IntPtr.Zero)) pendente = 0;
+            }
+        }
+
+        void Pedir()
+        {
+            if (ritmo == 1) return;
+            if (ritmo == 0) ultimo = Agora;
+            ritmo = 1;
+            acordar.Set();
+        }
+
+        void Quadro()
+        {
+            double t = Agora, dt = Math.Min(1 / 30.0, Math.Max(0.0005, t - ultimo));
+            ultimo = t;
+            bool mov = false;
+            mov |= mW.Passo(dt);
+            mov |= mH.Passo(dt);
+            mov |= mY.Passo(dt);
+            mov |= mA.Passo(dt);
+            bool fade = t - modoDesde < fadeAtraso + fadeDur + 0.02 || (modo == Modo.Midia && t - trocaEm < 0.55);
+            bool eq = (modo == Modo.Midia || (modo == Modo.Aberta && pagina == PAgora)) && midia.Tocando && mA.X > 0.01;
+            if (aberta && pagina == PCop && copiados.Itens.Exists(i => i.CopiadoAte > t)) eq = true;   // o "✓" precisa sumir
+            Desenhar();
+            if (escondidaJogo && !mov && mA.X <= 0.002 && janelaVisivel)
+            {
+                N.ShowWindow(hwnd, 0); janelaVisivel = false;
+                N.Enxugar();
+            }
+            ritmo = (mov || fade) ? 1 : (eq ? 2 : 0);
+        }
+
+        // ---------- desenho ----------
+
+        RectangleF Retangulo(double w, double h, double y)
+        {
+            float W = (float)w * s, H = (float)h * s;
+            return new RectangleF((cw - W) / 2f, TopoIlha + (float)y * s, W, H);
+        }
+        RectangleF RetanguloAtual() { return Retangulo(mW.X, mH.X, mY.X); }
+        RectangleF RetanguloAlvo() { return Retangulo(mW.Alvo, mH.Alvo, mY.Alvo); }
+
+        void Desenhar()
+        {
+            if (g == null) return;
+            g.CompositingMode = CompositingMode.SourceCopy;
+            var limpa = ultimoDesenho; limpa.Inflate(4, 4);
+            using (var b = new SolidBrush(Color.Transparent)) g.FillRectangle(b, limpa);
+            g.CompositingMode = CompositingMode.SourceOver;
+            btnR.Clear(); btnA.Clear();
+
+            var r = RetanguloAtual();
+            ultimoDesenho = r;
+            if (r.Width > 2 && r.Height > 2 && r.Bottom > 0)
+            {
+                bool colada = cfg.Estilo == 1;
+                float raio = Math.Min(r.Height / 2f, 34 * s);
+                using (var path = Pilula(r, raio, colada))
+                {
+                    using (var b = new SolidBrush(Color.Black)) g.FillPath(b, path);
+                    double ca = Math.Max(0, Math.Min(1, (Agora - modoDesde - fadeAtraso) / fadeDur));
+                    ca = 1 - (1 - ca) * (1 - ca);
+                    if (ca > 0)
+                    {
+                        g.SetClip(path);
+                        switch (modo)
+                        {
+                            case Modo.Parada: Pontinhos(r.Right - 14 * s, r.Y + r.Height / 2, ca); break;
+                            case Modo.Midia: Compacta(r, ca); break;
+                            case Modo.Crono: CompactaCrono(r, ca); break;
+                            case Modo.Aviso: DesenharAviso(r, ca); break;
+                            case Modo.Aberta: DesenharAberta(r, ca); break;
+                        }
+                        g.ResetClip();
+                    }
+                }
+            }
+
+            IntPtr scr = N.GetDC(IntPtr.Zero);
+            var pos = new N.PONTO(winX, winY); var tam = new N.TAM(cw, ch); var zero = new N.PONTO(0, 0);
+            var bl = new N.BLEND { Op = 0, Flags = 0, Alpha = (byte)Math.Max(0, Math.Min(255, Math.Round(mA.X * 255))), Format = 1 };
+            N.UpdateLayeredWindow(hwnd, scr, ref pos, ref tam, telaDC, ref zero, 0, ref bl, 2);
+            N.ReleaseDC(IntPtr.Zero, scr);
+        }
+
+        static GraphicsPath Pilula(RectangleF r, float raio, bool topoReto)
+        {
+            raio = Math.Max(0.5f, Math.Min(raio, Math.Min(r.Width, r.Height) / 2f));
+            float d = raio * 2;
+            var p = new GraphicsPath();
+            if (topoReto)
+            {
+                p.AddLine(r.X, r.Y - 2, r.Right, r.Y - 2);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            }
+            else
+            {
+                p.AddArc(r.X, r.Y, d, d, 180, 90);
+                p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+                p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+                p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            }
+            p.CloseFigure();
+            return p;
+        }
+
+        static Color A(Color c, double a) { return Color.FromArgb((int)Math.Round(c.A * Math.Max(0, Math.Min(1, a))), c); }
+        static float Px(float v) { return (float)Math.Round(v); }
+
+        // texto sempre em pixel inteiro (o ClearType fica nítido e não "treme" com a animação)
+        void Texto(string t, Font f, Color c, RectangleF r, StringFormat sf)
+        {
+            if (string.IsNullOrEmpty(t) || r.Width <= 2) return;
+            var rr = new RectangleF(Px(r.X), Px(r.Y), Px(r.Width), Px(r.Height));
+            g.PixelOffsetMode = PixelOffsetMode.None;
+            using (var b = new SolidBrush(c)) g.DrawString(t, f, b, rr, sf);
+            g.PixelOffsetMode = PixelOffsetMode.Half;
+        }
+
+        // bolinhas: laranja = microfone, verde = câmera, branca = notificação
+        float Pontinhos(float direita, float cy, double ca)
+        {
+            float x = direita, rad = 3.5f * s;
+            var cores = new List<Color>();
+            if (notif > 0) cores.Add(Color.White);
+            if (priv.Cam.Count > 0) cores.Add(Verde);
+            if (priv.Mic.Count > 0) cores.Add(Laranja);
+            foreach (var c in cores)
+            {
+                using (var b = new SolidBrush(A(c, ca))) g.FillEllipse(b, x - rad * 2, cy - rad, rad * 2, rad * 2);
+                x -= rad * 2 + 5 * s;
+            }
+            return x;
+        }
+
+        double Onda(int i)
+        {
+            double t = Agora;
+            double[] f1 = { 7.1, 9.3, 6.2, 8.4 }, f2 = { 2.3, 3.1, 1.7, 2.9 }, ph = { 0, 1.7, 3.1, 4.6 };
+            double v = 0.5 + 0.5 * Math.Sin(t * f1[i] + ph[i]);
+            v *= 0.55 + 0.45 * Math.Sin(t * f2[i] + ph[i] * 1.3);
+            return 0.25 + 0.75 * Math.Abs(v);
+        }
+
+        void Equalizador(float cx, float cy, float altura, double ca)
+        {
+            float lb = 3f * s, gap = 2.5f * s, total = 4 * lb + 3 * gap;
+            float x = Px(cx - total / 2);
+            var cor = midia.Tocando ? midia.Cor : CinzaEsc;
+            using (var b = new SolidBrush(A(cor, ca)))
+                for (int i = 0; i < 4; i++)
+                {
+                    float hh = midia.Tocando ? (float)(altura * Onda(i)) : 3.5f * s;
+                    hh = Math.Max(lb, hh);
+                    using (var p = Pilula(new RectangleF(x, cy - hh / 2, lb, hh), lb / 2, false)) g.FillPath(b, p);
+                    x += lb + gap;
+                }
+        }
+
+        void Capa(float x, float y, float lado, float raio, double ca)
+        {
+            int px = (int)Math.Round(lado);
+            int ix = (int)Math.Round(x), iy = (int)Math.Round(y);
+            Bitmap bmp = null;
+            if (midia.Capa != null)
+            {
+                if (!ReferenceEquals(capaFonte, midia.Capa)) { LimparCapas(); capaFonte = midia.Capa; }
+                int chave = px * 1000 + (int)raio;
+                if (!capaCache.TryGetValue(chave, out bmp))
+                {
+                    bmp = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
+                    using (var esc = new Bitmap(px, px, PixelFormat.Format32bppPArgb))
+                    {
+                        using (var ge = Graphics.FromImage(esc))
+                        using (var ia = new ImageAttributes())
+                        {
+                            ge.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            ge.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            ge.CompositingQuality = CompositingQuality.HighQuality;
+                            ia.SetWrapMode(WrapMode.TileFlipXY);
+                            ge.DrawImage(midia.Capa, new Rectangle(0, 0, px, px), 0, 0, midia.Capa.Width, midia.Capa.Height, GraphicsUnit.Pixel, ia);
+                        }
+                        using (var gg = Graphics.FromImage(bmp))
+                        using (var tb = new TextureBrush(esc))
+                        using (var p = Pilula(new RectangleF(0, 0, px, px), raio, false))
+                        {
+                            gg.SmoothingMode = SmoothingMode.AntiAlias;
+                            gg.PixelOffsetMode = PixelOffsetMode.Half;
+                            gg.FillPath(tb, p);
+                        }
+                    }
+                    capaCache[chave] = bmp;
+                }
+            }
+            if (bmp != null)
+            {
+                var iq = g.InterpolationMode;
+                g.InterpolationMode = InterpolationMode.NearestNeighbor;   // 1:1, sem reamostrar
+                if (ca >= 0.999) g.DrawImage(bmp, new Rectangle(ix, iy, px, px), 0, 0, px, px, GraphicsUnit.Pixel);
+                else
+                    using (var ia = new ImageAttributes())
+                    {
+                        ia.SetColorMatrix(new ColorMatrix { Matrix33 = (float)ca });
+                        g.DrawImage(bmp, new Rectangle(ix, iy, px, px), 0, 0, px, px, GraphicsUnit.Pixel, ia);
+                    }
+                g.InterpolationMode = iq;
+            }
+            else
+            {
+                using (var p = Pilula(new RectangleF(ix, iy, px, px), raio, false))
+                using (var b = new SolidBrush(A(Color.FromArgb(40, 40, 44), ca))) g.FillPath(b, p);
+                Texto(GMusica, lado > 30 * s ? fIcoG : fIco, A(Cinza, ca), new RectangleF(ix, iy, px, px), sfC);
+            }
+        }
+
+        void LimparCapas()
+        {
+            foreach (var b in capaCache.Values) b.Dispose();
+            capaCache.Clear();
+            capaFonte = null;
+        }
+
+        void Compacta(RectangleF r, double ca)
+        {
+            // música nova: o tamanho quase não muda; o nome antigo sai para a esquerda e o novo entra pela direita
+            double dt = Agora - trocaEm;
+            // o antigo some por inteiro antes do novo aparecer: nunca ficam dois textos juntos
+            double sai = Math.Max(0, Math.Min(1, dt / 0.16)), entra = Math.Max(0, Math.Min(1, (dt - 0.16) / 0.32));
+            sai = sai * sai; entra = 1 - (1 - entra) * (1 - entra) * (1 - entra);
+            double capaA = Math.Max(0, Math.Min(1, dt / 0.35));
+            // capa redonda e concêntrica com a ponta da ilha (mesma folga em cima, embaixo e do lado)
+            float ins = 5 * s, a = Px(r.Height - 2 * ins);
+            Capa(r.X + ins, r.Y + (r.Height - a) / 2, a, a / 2, ca * (0.35 + 0.65 * capaA));
+            float ex = r.Right - r.Height / 2 - 1 * s;
+            Equalizador(ex, r.Y + r.Height / 2, 14 * s, ca);
+            float px = Pontinhos(ex - 17 * s, r.Y + r.Height / 2, ca);
+            float tx = r.X + ins + a + 9 * s;
+            var area = new RectangleF(tx, r.Y, Math.Max(1, px - tx - 2 * s), r.Height);
+            var clipAntes = g.Clip;
+            g.SetClip(area, CombineMode.Intersect);
+            if (sai < 1 && tituloAnterior.Length > 0 && tituloAnterior != midia.Titulo)
+            {
+                float d = Px((float)(-14 * s * sai));
+                Texto(tituloAnterior, fAnel, A(Color.White, ca * (1 - sai)), new RectangleF(area.X + d, area.Y, area.Width, area.Height), sfE);
+            }
+            float dn = Px((float)(14 * s * (1 - entra)));
+            Texto(midia.Titulo, fAnel, A(Color.White, ca * entra), new RectangleF(area.X + dn, area.Y, area.Width, area.Height), sfE);
+            g.Clip = clipAntes;
+            clipAntes.Dispose();
+        }
+
+        // timer ou cronômetro andando com a ilha fechada
+        void CompactaCrono(RectangleF r, double ca)
+        {
+            float cy = r.Y + r.Height / 2;
+            Texto(GTimer, fIco, A(Laranja, ca), new RectangleF(r.X + 7 * s, r.Y, 24 * s, r.Height), sfC);
+            string t = CronoCurto();
+            float tw = Medir(t, fTit);
+            Texto(t, fTit, A(Laranja, ca), new RectangleF(r.X, r.Y, r.Width - 15 * s, r.Height), sfD);
+            Pontinhos(r.Right - 15 * s - tw - 10 * s, cy, ca);
+        }
+
+        string CronoCurto() { return crono.TimerAndando ? TempoTimer(crono.Restante) : Tempo(crono.Decorrido); }
+        static string TempoTimer(TimeSpan r) { return Tempo(TimeSpan.FromSeconds(Math.Ceiling(r.TotalSeconds - 0.001))); }
+
+        void DesenharAviso(RectangleF r, double ca)
+        {
+            var a = aviso; if (a == null) return;
+            float cy = r.Y + r.Height / 2;
+            if (a.DuasLinhas)
+            {
+                float lado = 38 * s, x = r.X + 9 * s;
+                if (a.UsaCapa) Capa(x, cy - lado / 2, lado, lado / 2, ca);   // concêntrica com a ponta da ilha
+                float tx = x + lado + 12 * s, tw = r.Right - tx - 20 * s;
+                Texto(a.T1, fTit, A(Color.White, ca), new RectangleF(tx, cy - 20 * s, tw, 20 * s), sfE);
+                Texto(a.T2, fSub, A(Cinza, ca), new RectangleF(tx, cy + 0 * s, tw, 19 * s), sfE);
+            }
+            else
+            {
+                float x = r.X + 16 * s;
+                Texto(a.Glifo, fIco, A(a.CorGlifo, ca), new RectangleF(x, r.Y, 20 * s, r.Height), sfC);
+                float tx = x + 28 * s;
+                float w1 = Medir(a.T1, fTit);
+                float lim = r.Right - 16 * s;
+                Texto(a.T1, fTit, A(Color.White, ca), new RectangleF(tx, r.Y, Math.Min(w1 + 8 * s, lim - tx), r.Height), sfE);
+                float t2x = tx + w1 + 6 * s;
+                if (t2x < lim) Texto(a.T2, fSub, A(Cinza, ca), new RectangleF(t2x, r.Y + 0.5f * s, lim - t2x, r.Height), sfE);
+            }
+        }
+
+        void Botao(RectangleF hit, Action acao, bool habilitado, Action<Color> desenho, double ca)
+        {
+            int idx = btnR.Count;
+            if (habilitado) { btnR.Add(hit); btnA.Add(acao); }
+            else { btnR.Add(RectangleF.Empty); btnA.Add(() => { }); }
+            if (habilitado && hover == idx)
+                using (var b = new SolidBrush(A(Color.FromArgb(30, 255, 255, 255), ca))) g.FillEllipse(b, hit);
+            desenho(A(habilitado ? Color.White : CinzaEsc, ca));
+        }
+
+        void DesenharAberta(RectangleF r, double ca)
+        {
+            btnItem.Clear();
+            float off = (float)Math.Round(dirPag * 14 * s * (1 - ca));   // a seção nova entra deslizando
+            var st = g.Save();
+            g.TranslateTransform(0, off);
+            if (pagina != PAgora) { barraHit = RectangleF.Empty; sobreBarra = false; }
+            switch (pagina)
+            {
+                case PCop: DesenharCopiados(r, ca); break;
+                case PSis: DesenharSistema(r, ca); break;
+                case PTimer: DesenharTimer(r, ca); break;
+                default: if (midia.Tem) AbertaMidia(r, ca); else AbertaRelogio(r, ca); break;
+            }
+            g.Restore(st);
+
+            // indicador de seção (bolinhas na direita)
+            var lista = Paginas();
+            if (lista.Count < 2) return;
+            int atual = lista.IndexOf(pagina);
+            float rad = 2.3f * s, passo = 9 * s, x = r.Right - 9 * s, y0 = r.Y + r.Height / 2 - passo * (lista.Count - 1) / 2f;
+            for (int i = 0; i < lista.Count; i++)
+                using (var b = new SolidBrush(i == atual ? Color.FromArgb(235, 255, 255, 255) : Color.FromArgb(70, 255, 255, 255)))
+                    g.FillEllipse(b, x - rad, y0 + i * passo - rad, rad * 2, rad * 2);
+        }
+
+        static Bitmap Recortar(Bitmap src, int px, float raio)
+        {
+            var bmp = new Bitmap(px, px, PixelFormat.Format32bppPArgb);
+            using (var esc = new Bitmap(px, px, PixelFormat.Format32bppPArgb))
+            {
+                using (var ge = Graphics.FromImage(esc))
+                using (var ia = new ImageAttributes())
+                {
+                    ge.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    ge.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    ia.SetWrapMode(WrapMode.TileFlipXY);
+                    ge.DrawImage(src, new Rectangle(0, 0, px, px), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel, ia);
+                }
+                using (var gg = Graphics.FromImage(bmp))
+                using (var tb = new TextureBrush(esc))
+                using (var p = Pilula(new RectangleF(0, 0, px, px), raio, false))
+                {
+                    gg.SmoothingMode = SmoothingMode.AntiAlias;
+                    gg.PixelOffsetMode = PixelOffsetMode.Half;
+                    gg.FillPath(tb, p);
+                }
+            }
+            return bmp;
+        }
+
+        void Imagem(Bitmap bmp, int x, int y, double ca)
+        {
+            var iq = g.InterpolationMode;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            if (ca >= 0.999) g.DrawImage(bmp, new Rectangle(x, y, bmp.Width, bmp.Height), 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel);
+            else
+                using (var ia = new ImageAttributes())
+                {
+                    ia.SetColorMatrix(new ColorMatrix { Matrix33 = (float)ca });
+                    g.DrawImage(bmp, new Rectangle(x, y, bmp.Width, bmp.Height), 0, 0, bmp.Width, bmp.Height, GraphicsUnit.Pixel, ia);
+                }
+            g.InterpolationMode = iq;
+        }
+
+        static string Resumo(string t)
+        {
+            t = t.Trim().Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ').Replace('\t', ' ');
+            while (t.Contains("  ")) t = t.Replace("  ", " ");
+            return t.Length > 140 ? t.Substring(0, 140) : t;
+        }
+
+        void DesenharCopiados(RectangleF r, double ca)
+        {
+            float p = 16 * s;
+            Texto("Copiados", fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 11 * s, 200 * s, 21 * s), sfE);
+            BotaoGravar(r, ca);
+            var itens = copiados.Itens;
+            if (itens.Count == 0)
+            {
+                Texto("Copie um texto ou tire um print (Win+Shift+S)", fSub, A(Cinza, ca), new RectangleF(r.X + p, r.Y + 40 * s, r.Width - 2 * p - 10 * s, 40 * s), sfC);
+                return;
+            }
+            if (!(cfg.Gravar && tipoGravador != Gravador.Nenhum))
+                Texto("clique copia · arraste para soltar", fMini, A(CinzaEsc, ca), new RectangleF(r.X, r.Y + 11 * s, r.Width - p - 10 * s, 21 * s), sfD);
+            float lado = 64 * s, gap = (r.Width - 2 * p - 10 * s - 5 * lado) / 4f, y = r.Y + 44 * s;
+            for (int i = 0; i < Math.Min(5, itens.Count); i++)
+            {
+                var it = itens[i];
+                var rc = new RectangleF(Px(r.X + p + i * (lado + gap)), Px(y), Px(lado), Px(lado));
+                int idx = btnR.Count;
+                btnR.Add(rc);
+                btnA.Add(() => { copiados.Copiar(it); it.CopiadoAte = Agora + 0.9; });
+                btnItem[idx] = it;
+                using (var pa = Pilula(rc, 12 * s, false))
+                {
+                    if ((it.Imagem || it.Video) && it.Base != null)
+                    {
+                        int px = (int)rc.Width, chave = px * 1000 + (int)(12 * s);
+                        Bitmap b;
+                        if (!it.Cache.TryGetValue(chave, out b)) { b = Recortar(it.Base, px, 12 * s); it.Cache[chave] = b; }
+                        Imagem(b, (int)rc.X, (int)rc.Y, ca);
+                        if (it.Video) SeloVideo(rc, ca);
+                    }
+                    else if (it.Video)
+                    {
+                        using (var b = new SolidBrush(A(Color.FromArgb(30, 30, 33), ca))) g.FillPath(b, pa);
+                        SeloVideo(rc, ca);
+                    }
+                    else
+                    {
+                        using (var b = new SolidBrush(A(Color.FromArgb(30, 30, 33), ca))) g.FillPath(b, pa);
+                        var tr = rc; tr.Inflate(-6 * s, -5 * s);
+                        Texto(Resumo(it.Texto ?? ""), fCard, A(Color.FromArgb(222, 222, 228), ca), tr, sfM);
+                    }
+                    if (hover == idx) using (var pen = new Pen(A(Color.FromArgb(120, 255, 255, 255), ca), 1.5f * s)) g.DrawPath(pen, pa);
+                    if (Agora < it.CopiadoAte)
+                    {
+                        using (var b = new SolidBrush(A(Color.FromArgb(175, 0, 0, 0), ca))) g.FillPath(b, pa);
+                        Texto(GOk, fIcoG, A(Color.White, ca), rc, sfC);
+                    }
+                }
+            }
+        }
+
+        // bolinha escura com "play" no meio do card de vídeo
+        void SeloVideo(RectangleF rc, double ca)
+        {
+            float cx = rc.X + rc.Width / 2, cy = rc.Y + rc.Height / 2, rd = 13 * s;
+            using (var b = new SolidBrush(A(Color.FromArgb(150, 0, 0, 0), ca))) g.FillEllipse(b, cx - rd, cy - rd, rd * 2, rd * 2);
+            Play(cx + 1.5f * s, cy, 11 * s, A(Color.White, ca));
+        }
+
+        void BotaoGravar(RectangleF r, double ca)
+        {
+            if (!cfg.Gravar || tipoGravador == Gravador.Nenhum) return;
+            string rot = gravandoBarra ? "Parar gravação" : "Gravar tela";
+            float bw = Medir(rot, fMini) + 34 * s, bh = 24 * s;
+            var rc = new RectangleF(Px(r.Right - 26 * s - bw), Px(r.Y + 9 * s), Px(bw), Px(bh));
+            int idx = btnR.Count; btnR.Add(rc); btnA.Add(IniciarGravacao);
+            using (var b = new SolidBrush(A(hover == idx ? Color.FromArgb(52, 52, 56) : Color.FromArgb(36, 36, 40), ca)))
+            using (var pa = Pilula(rc, bh / 2, false)) g.FillPath(b, pa);
+            float rd = 4 * s, dx = rc.X + 13 * s, cy = rc.Y + bh / 2;
+            using (var b = new SolidBrush(A(Vermelho, ca)))
+                if (gravandoBarra) g.FillRectangle(b, dx - rd, cy - rd, rd * 2, rd * 2);
+                else g.FillEllipse(b, dx - rd, cy - rd, rd * 2, rd * 2);
+            Texto(rot, fMini, A(Color.White, ca), new RectangleF(rc.X + 23 * s, rc.Y, bw - 25 * s, bh), sfE);
+        }
+
+        void Anel(float cx, float cy, float d, int valor, bool temp, double ca)
+        {
+            float esp = 4.5f * s;
+            var rc = new RectangleF(cx - d / 2 + esp / 2, cy - d / 2 + esp / 2, d - esp, d - esp);
+            using (var pen = new Pen(A(Color.FromArgb(46, 46, 50), ca), esp)) g.DrawEllipse(pen, rc);
+            if (valor >= 0)
+            {
+                float fr = temp ? (valor - 25) / 70f : valor / 100f;
+                fr = Math.Max(0.015f, Math.Min(1, fr));
+                Color c = temp ? (valor >= 83 ? Vermelho : valor >= 72 ? Laranja : Color.White) : (valor >= 90 ? Laranja : Color.White);
+                using (var pen = new Pen(A(c, ca), esp) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(pen, rc, -90, fr * 360);
+            }
+            Texto(valor < 0 ? "–" : (temp ? valor + "°" : valor + "%"), fAnel, A(Color.White, ca), new RectangleF(cx - d / 2, cy - d / 2, d, d), sfC);
+        }
+
+        void DesenharSistema(RectangleF r, double ca)
+        {
+            float p = 16 * s;
+            Texto(cfg.SecUso ? "Sistema" : "Baterias", fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 11 * s, 200 * s, 21 * s), sfE);
+            float y = r.Y + 42 * s;
+            if (cfg.SecUso)
+            {
+                var nomes = new List<string> { "CPU", "RAM" }; var vals = new List<int> { sis.Cpu, sis.Ram }; var temps = new List<bool> { false, false };
+                if (sis.TemUsoGpu) { nomes.Add("GPU"); vals.Add(sis.Gpu); temps.Add(false); }
+                if (sis.TemTempGpu) { nomes.Add("GPU temp."); vals.Add(sis.GpuTemp); temps.Add(true); }
+                float larg = r.Width - 2 * p - 10 * s, d = 48 * s;
+                for (int i = 0; i < nomes.Count; i++)
+                {
+                    float cx = r.X + p + larg * (i + 0.5f) / nomes.Count;
+                    Anel(cx, y + d / 2, d, vals[i], temps[i], ca);
+                    Texto(nomes[i], fMini, A(CinzaEsc, ca), new RectangleF(cx - 45 * s, y + d + 3 * s, 90 * s, 17 * s), sfC);
+                }
+                y += 76 * s;
+            }
+            if (!cfg.SecBaterias) return;
+
+            float yb = y, lim = r.Right - p - 10 * s;
+            if (!sis.BateriasLidas || sis.Baterias.Count == 0)
+            {
+                string msg = sis.BateriasLidas && !sis.Lendo ? "Nenhum fone, mouse ou controle com bateria encontrado" : "Procurando dispositivos…";
+                Texto(msg, fMini, A(CinzaEsc, ca), new RectangleF(r.X + p, yb, lim - r.X - p, 22 * s), sfE);
+                return;
+            }
+            for (int i = 0; i < Math.Min(4, sis.Baterias.Count); i++, yb += 26 * s)
+            {
+                var b = sis.Baterias[i];
+                float cy = yb + 11 * s;
+                Texto(b.Glifo, fIco, A(Color.White, ca), new RectangleF(r.X + p, yb, 20 * s, 22 * s), sfC);
+                Texto(b.Nome, fSub, A(Color.White, ca), new RectangleF(r.X + p + 28 * s, yb, lim - r.X - p - 28 * s - 80 * s, 22 * s), sfE);
+                Color cor = b.Pct <= 20 ? Vermelho : Color.White;
+                var bat = new RectangleF(Px(lim - 26 * s), Px(cy - 5 * s), Px(23 * s), Px(10 * s));
+                using (var pen = new Pen(A(Color.FromArgb(120, 255, 255, 255), ca), 1.2f * s))
+                using (var pa = Pilula(bat, 3 * s, false)) g.DrawPath(pen, pa);
+                using (var br = new SolidBrush(A(Color.FromArgb(120, 255, 255, 255), ca))) g.FillRectangle(br, bat.Right + 1 * s, cy - 2 * s, 1.6f * s, 4 * s);
+                var cheio = new RectangleF(bat.X + 2 * s, bat.Y + 2 * s, Math.Max(1, (bat.Width - 4 * s) * b.Pct / 100f), bat.Height - 4 * s);
+                using (var br = new SolidBrush(A(cor, ca))) using (var pa = Pilula(cheio, 1.5f * s, false)) g.FillPath(br, pa);
+                Texto(b.Pct + "%", fSub, A(Cinza, ca), new RectangleF(lim - 80 * s, yb, 48 * s, 22 * s), sfD);
+            }
+        }
+
+        // ---------- timer e cronômetro ----------
+
+        float Aba(string t, bool sel, float x, float y, Action acao, double ca)
+        {
+            float w = Medir(t, fSub) + 22 * s, h = 24 * s;
+            var rc = new RectangleF(Px(x), Px(y), Px(w), Px(h));
+            int idx = btnR.Count; btnR.Add(rc); btnA.Add(acao);
+            if (sel || hover == idx)
+                using (var b = new SolidBrush(A(sel ? Color.FromArgb(44, 44, 48) : Color.FromArgb(24, 255, 255, 255), ca)))
+                using (var pa = Pilula(rc, h / 2, false)) g.FillPath(b, pa);
+            Texto(t, fSub, A(sel ? Color.White : Cinza, ca), rc, sfC);
+            return rc.Right;
+        }
+
+        void BotaoRedondo(float cx, float cy, float raio, Color fundo, bool habilitado, Action acao, Action<Color> icone, double ca)
+        {
+            var rc = new RectangleF(cx - raio, cy - raio, raio * 2, raio * 2);
+            using (var b = new SolidBrush(A(habilitado ? fundo : Color.FromArgb(30, 30, 33), ca))) g.FillEllipse(b, rc);
+            Botao(rc, acao, habilitado, icone, ca);
+        }
+
+        void DesenharTimer(RectangleF r, double ca)
+        {
+            float p = 16 * s;
+            float x = Aba("Timer", crono.ModoTimer, r.X + p - 6 * s, r.Y + 10 * s, () => { crono.ModoTimer = true; AtualizarAlvo(); }, ca);
+            Aba("Cronômetro", !crono.ModoTimer, x + 2 * s, r.Y + 10 * s, () => { crono.ModoTimer = false; AtualizarAlvo(); }, ca);
+
+            bool timer = crono.ModoTimer;
+            bool andando = timer ? crono.TimerAndando : crono.CronoAndando;
+            bool usado = timer ? crono.TimerUsado : crono.CronoUsado;
+            string txt;
+            if (timer) txt = TempoTimer(crono.Restante);
+            else { var d = crono.Decorrido; txt = Tempo(d) + "," + (d.Milliseconds / 100); }
+            Color cor = andando ? Laranja : (usado ? Color.White : CinzaEsc);
+            Texto(txt, fRel, A(cor, ca), new RectangleF(r.X + p - 2 * s, r.Y + 42 * s, 220 * s, 48 * s), sfE);
+
+            // play/pausa (laranja) e zerar (cinza), como no relógio do iPhone
+            float cy = r.Y + 66 * s, rb = 21 * s, cxPlay = r.Right - 26 * s - rb, cxZerar = cxPlay - rb * 2 - 12 * s;
+            BotaoRedondo(cxZerar, cy, rb, Color.FromArgb(44, 44, 48), usado || andando,
+                () => { if (timer) crono.TimerZerar(); else crono.CronoZerar(); AtualizarAlvo(); },
+                c => Texto(timer ? GFechar : GZerar, fIco, c, new RectangleF(cxZerar - rb, cy - rb, rb * 2, rb * 2), sfC), ca);
+            bool podePlay = !timer || crono.TimerUsado;
+            BotaoRedondo(cxPlay, cy, rb, Color.FromArgb(70, 255, 159, 10), podePlay,
+                () => { if (timer) crono.TimerPlayPausa(); else crono.CronoPlayPausa(); AtualizarAlvo(); },
+                c =>
+                {
+                    var ci = podePlay ? A(Laranja, ca) : c;
+                    if (andando) Pausa(cxPlay, cy, 15 * s, ci); else Play(cxPlay + 1 * s, cy, 15 * s, ci);
+                }, ca);
+
+            if (!timer) return;
+            // somar tempo ao timer (funciona também com ele andando)
+            string[] rot = { "+30 s", "+1 min", "+5 min", "+15 min" };
+            double[] seg = { 30, 60, 300, 900 };
+            float y = r.Y + 102 * s, h = 26 * s, gap = 8 * s, larg = r.Right - 26 * s - (r.X + p), w = (larg - gap * 3) / 4;
+            for (int i = 0; i < 4; i++)
+            {
+                var rc = new RectangleF(Px(r.X + p + i * (w + gap)), Px(y), Px(w), Px(h));
+                double sx = seg[i];
+                int idx = btnR.Count; btnR.Add(rc); btnA.Add(() => { crono.Somar(TimeSpan.FromSeconds(sx)); AtualizarAlvo(); });
+                using (var b = new SolidBrush(A(hover == idx ? Color.FromArgb(48, 48, 52) : Color.FromArgb(30, 30, 33), ca)))
+                using (var pa = Pilula(rc, h / 2, false)) g.FillPath(b, pa);
+                Texto(rot[i], fMini, A(Color.White, ca), rc, sfC);
+            }
+        }
+
+        void AbertaMidia(RectangleF r, double ca)
+        {
+            float p = 16 * s, lado = 60 * s;
+            Capa(r.X + p, r.Y + p, lado, 18 * s, ca);   // raio concêntrico com a ilha (34 - 16)
+            float tx = r.X + p + lado + 14 * s, tw = r.Right - p - tx - 32 * s;
+            Texto(midia.Titulo, fTit, A(Color.White, ca), new RectangleF(tx, r.Y + p + 1 * s, tw, 21 * s), sfE);
+            Texto(midia.Artista, fSub, A(Cinza, ca), new RectangleF(tx, r.Y + p + 21 * s, tw, 19 * s), sfE);
+            Texto(midia.App, fMini, A(CinzaEsc, ca), new RectangleF(tx, r.Y + p + 40 * s, tw, 17 * s), sfE);
+            Equalizador(r.Right - p - 10 * s, r.Y + p + 11 * s, 15 * s, ca);
+            Pontinhos(r.Right - p - 28 * s, r.Y + p + 11 * s, ca);
+
+            float y = r.Y + p + lado + 15 * s;
+            barraHit = RectangleF.Empty;
+            if (midia.TemTempo)
+            {
+                var dur = midia.Duracao; var pos = midia.PosicaoAgora();
+                float fr = dur.TotalSeconds > 0 ? (float)(pos.TotalSeconds / dur.TotalSeconds) : 0;
+                if (arrastandoBarra) { fr = barraFr; pos = TimeSpan.FromSeconds(dur.TotalSeconds * fr); }
+                // a barra engrossa com o mouse em cima: clique ou arraste para ir a outro ponto
+                bool grossa = midia.PodeBuscar && (sobreBarra || arrastandoBarra);
+                float alt = Px((grossa ? 7 : 4) * s), cyb = y + 2 * s;
+                var barra = new RectangleF(Px(r.X + p), Px(cyb - alt / 2), Px(r.Width - 2 * p - 10 * s), alt);
+                barraR = barra;
+                if (midia.PodeBuscar) barraHit = new RectangleF(barra.X - 4 * s, cyb - 9 * s, barra.Width + 8 * s, 18 * s);
+                using (var b = new SolidBrush(A(Color.FromArgb(50, 255, 255, 255), ca)))
+                using (var pa = Pilula(barra, alt / 2, false)) g.FillPath(b, pa);
+                if (fr > 0)
+                    using (var b = new SolidBrush(A(Color.FromArgb(235, 255, 255, 255), ca)))
+                    using (var pa = Pilula(new RectangleF(barra.X, barra.Y, Math.Max(alt, barra.Width * fr), barra.Height), alt / 2, false)) g.FillPath(b, pa);
+                Color ct = grossa ? Cinza : CinzaEsc;
+                Texto(Tempo(pos), fMini, A(ct, ca), new RectangleF(barra.X, y + 7 * s, 80 * s, 17 * s), sfE);
+                Texto("-" + Tempo(dur - pos), fMini, A(ct, ca), new RectangleF(barra.Right - 80 * s, y + 7 * s, 80 * s, 17 * s), sfD);
+            }
+
+            float cy = Px(r.Bottom - p - 15 * s), cx = Px(r.X + r.Width / 2 - 5 * s), br = 20 * s;
+            if (midia.TemTempo && midia.PodeBuscar)
+            {
+                Botao(new RectangleF(cx - 128 * s - br, cy - br, br * 2, br * 2), () => midia.Pular(-10), true,
+                    c => Texto(GVolta10, fIcoM, c, new RectangleF(cx - 128 * s - br, cy - br, br * 2, br * 2), sfC), ca);
+                Botao(new RectangleF(cx + 128 * s - br, cy - br, br * 2, br * 2), () => midia.Pular(30), true,
+                    c => Texto(GFrente30, fIcoM, c, new RectangleF(cx + 128 * s - br, cy - br, br * 2, br * 2), sfC), ca);
+            }
+            Botao(new RectangleF(cx - 64 * s - br, cy - br, br * 2, br * 2), midia.Anterior, midia.PodeAnt, c => Pular(cx - 64 * s, cy, 16 * s, c, true), ca);
+            Botao(new RectangleF(cx - br, cy - br, br * 2, br * 2), midia.PlayPause, true, c => { if (midia.Tocando) Pausa(cx, cy, 20 * s, c); else Play(cx, cy, 20 * s, c); }, ca);
+            Botao(new RectangleF(cx + 64 * s - br, cy - br, br * 2, br * 2), midia.Proxima, midia.PodeProx, c => Pular(cx + 64 * s, cy, 16 * s, c, false), ca);
+        }
+
+        void AbertaRelogio(RectangleF r, double ca)
+        {
+            float p = 20 * s;
+            var agora = DateTime.Now;
+            Texto(agora.ToString("HH:mm"), fRel, A(Color.White, ca), new RectangleF(r.X + p - 2 * s, r.Y + 10 * s, 200 * s, 48 * s), sfE);
+            var cult = CultureInfo.CurrentCulture;
+            string data = cult.TwoLetterISOLanguageName == "pt" ? agora.ToString("dddd, d 'de' MMMM", cult) : agora.ToString("D", cult);
+            if (data.Length > 0) data = char.ToUpper(data[0]) + data.Substring(1);
+            Texto(data, fSub, A(Cinza, ca), new RectangleF(r.X + p, r.Y + 57 * s, r.Width - 2 * p, 19 * s), sfE);
+
+            float y = r.Y + 88 * s;
+            if (priv.Mic.Count > 0) { Linha(r, y, Laranja, "Microfone em uso", string.Join(", ", priv.Mic), null, ca); y += 26 * s; }
+            if (priv.Cam.Count > 0) { Linha(r, y, Verde, "Câmera em uso", string.Join(", ", priv.Cam), null, ca); y += 26 * s; }
+            if (notif > 0)
+            {
+                string t = notif == 1 ? "1 notificação nova" : notif + " notificações novas";
+                Linha(r, y, Color.White, t, "abrir", () => { notif = 0; try { Process.Start("ms-actioncenter:"); } catch { } Fechar(); }, ca);
+            }
+        }
+
+        void Linha(RectangleF r, float y, Color ponto, string t1, string t2, Action acao, double ca)
+        {
+            float p = 20 * s, rad = 3.5f * s, cy = y + 11 * s;
+            if (acao != null)
+            {
+                var hit = new RectangleF(r.X + 10 * s, y, r.Width - 20 * s, 22 * s);
+                int idx = btnR.Count; btnR.Add(hit); btnA.Add(acao);
+                if (hover == idx) using (var b = new SolidBrush(A(Color.FromArgb(24, 255, 255, 255), ca))) using (var pa = Pilula(hit, 11 * s, false)) g.FillPath(b, pa);
+            }
+            using (var b = new SolidBrush(A(ponto, ca))) g.FillEllipse(b, r.X + p, cy - rad, rad * 2, rad * 2);
+            float tx = r.X + p + 15 * s;
+            float w1 = Medir(t1, fSub);
+            Texto(t1, fSub, A(Color.White, ca), new RectangleF(tx, y, w1 + 8 * s, 22 * s), sfE);
+            if (acao != null) Texto(t2 + " ›", fSub, A(Cinza, ca), new RectangleF(r.X, y, r.Width - p, 22 * s), sfD);
+            else Texto("· " + t2, fSub, A(Cinza, ca), new RectangleF(tx + w1 + 7 * s, y, r.Right - p - (tx + w1 + 7 * s), 22 * s), sfE);
+        }
+
+        static string Tempo(TimeSpan t)
+        {
+            if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+            return t.TotalHours >= 1 ? string.Format("{0}:{1:00}:{2:00}", (int)t.TotalHours, t.Minutes, t.Seconds)
+                                     : string.Format("{0}:{1:00}", (int)t.TotalMinutes, t.Seconds);
+        }
+
+        // ícones de controle desenhados em vetor (triângulos com cantos levemente arredondados)
+        void Triangulo(Brush b, PointF a, PointF c, PointF d)
+        {
+            using (var p = new GraphicsPath())
+            using (var pen = new Pen(b, 1.6f * s) { LineJoin = LineJoin.Round })
+            {
+                p.AddPolygon(new[] { a, c, d });
+                g.FillPath(b, p);
+                g.DrawPath(pen, p);
+            }
+        }
+
+        void Play(float cx, float cy, float t, Color c)
+        {
+            using (var b = new SolidBrush(c))
+            {
+                float h = t * 0.95f, w = t * 0.82f, x = cx - w * 0.38f;
+                Triangulo(b, new PointF(x, cy - h / 2), new PointF(x + w, cy), new PointF(x, cy + h / 2));
+            }
+        }
+
+        void Pausa(float cx, float cy, float t, Color c)
+        {
+            float w = t * 0.27f, gap = t * 0.24f;
+            using (var b = new SolidBrush(c))
+            {
+                using (var p = Pilula(new RectangleF(cx - gap / 2 - w, cy - t / 2, w, t), w * 0.3f, false)) g.FillPath(b, p);
+                using (var p = Pilula(new RectangleF(cx + gap / 2, cy - t / 2, w, t), w * 0.3f, false)) g.FillPath(b, p);
+            }
+        }
+
+        // dois triângulos (⏮ / ⏭)
+        void Pular(float cx, float cy, float t, Color c, bool tras)
+        {
+            float w = t * 0.6f, h = t * 0.78f, d = tras ? -1 : 1;
+            using (var b = new SolidBrush(c))
+                for (int i = 0; i < 2; i++)
+                {
+                    float x0 = cx + d * (i == 0 ? -w : 0);
+                    Triangulo(b, new PointF(x0, cy - h / 2), new PointF(x0 + d * w, cy), new PointF(x0, cy + h / 2));
+                }
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            ritmo = 0;
+            tCrono.Stop();
+            copiados.Parar();
+            if (faixa != null) { faixa.Dispose(); faixa = null; }
+            LiberarTela();
+            base.OnFormClosed(e);
+        }
+    }
+}
