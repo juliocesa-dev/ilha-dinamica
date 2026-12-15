@@ -843,12 +843,13 @@ namespace IlhaDinamica
             btnR.Clear(); btnA.Clear();
 
             var r = RetanguloAtual();
-            ultimoDesenho = r;
+            bool colada = cfg.Estilo == 1;
+            float aba = colada ? AbaColada(r) : 0;
+            ultimoDesenho = RectangleF.Inflate(r, aba, 0);
             if (r.Width > 2 && r.Height > 2 && r.Bottom > 0)
             {
-                bool colada = cfg.Estilo == 1;
                 float raio = Math.Min(r.Height / 2f, 34 * s);
-                using (var path = Pilula(r, raio, colada))
+                using (var path = colada ? Colada(r, raio, aba) : Pilula(r, raio, false))
                 {
                     using (var b = new SolidBrush(Color.Black)) g.FillPath(b, path);
                     double ca = Math.Max(0, Math.Min(1, (Agora - modoDesde - fadeAtraso) / fadeDur));
@@ -874,6 +875,25 @@ namespace IlhaDinamica
             var bl = new N.BLEND { Op = 0, Flags = 0, Alpha = (byte)Math.Max(0, Math.Min(255, Math.Round(mA.X * 255))), Format = 1 };
             N.UpdateLayeredWindow(hwnd, scr, ref pos, ref tam, telaDC, ref zero, 0, ref bl, 2);
             N.ReleaseDC(IntPtr.Zero, scr);
+        }
+
+        // colada no topo: as pontas de cima abrem numa curva para fora, como se a ilha saísse da
+        // borda da tela (curva menor fechada, um pouco maior aberta)
+        float AbaColada(RectangleF r) { return Math.Max(6 * s, Math.Min(12 * s, r.Height * 0.25f)); }
+
+        static GraphicsPath Colada(RectangleF r, float raio, float aba)
+        {
+            raio = Math.Max(0.5f, Math.Min(raio, Math.Min(r.Width, r.Height - aba) / 2f));
+            float d = raio * 2, f = aba;
+            var p = new GraphicsPath();
+            p.AddLine(r.X - f, r.Y - 2, r.Right + f, r.Y - 2);
+            p.AddLine(r.Right + f, r.Y - 2, r.Right + f, r.Y);
+            p.AddArc(r.Right, r.Y, 2 * f, 2 * f, 270, -90);        // curva côncava: da borda da tela para o lado da ilha
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.AddArc(r.X - 2 * f, r.Y, 2 * f, 2 * f, 0, -90);
+            p.CloseFigure();
+            return p;
         }
 
         static GraphicsPath Pilula(RectangleF r, float raio, bool topoReto)
