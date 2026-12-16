@@ -2396,7 +2396,7 @@ namespace IlhaDinamica
             if (capaFundo == null || capaFundo.Width != W || capaFundo.Height != H)
             {
                 if (capaFundo != null) capaFundo.Dispose();
-                capaFundo = FundoDaCapa(midia.Capa, W, H);
+                capaFundo = FundoDaCapa(midia.Capa, midia.CapaOriginal, W, H);
             }
             // tamanho fixo, preso no topo e no meio: enquanto a ilha abre, a capa vai sendo revelada, sem esticar
             var dst = new Rectangle((int)Math.Round(r.X + r.Width / 2 - W / 2f), (int)Math.Round(r.Y), W, H);
@@ -2421,7 +2421,17 @@ namespace IlhaDinamica
         }
 
         // recorta o meio da capa no formato da ilha e escurece: mais em cima (título) e embaixo (botões)
-        static Bitmap FundoDaCapa(Bitmap capa, int W, int H)
+        // A capa guardada é um quadrado de 160 px; esticada até a largura da ilha ela fica borrada. Então o
+        // fundo sai do arquivo original (aberto só agora e solto logo em seguida; fica só o fundo pronto).
+        static Bitmap FundoDaCapa(Bitmap pequena, byte[] original, int W, int H)
+        {
+            Image grande = null;
+            if (original != null) try { grande = Image.FromStream(new System.IO.MemoryStream(original)); } catch { }
+            try { return FundoDaCapa(grande ?? pequena, W, H); }
+            finally { if (grande != null) grande.Dispose(); }
+        }
+
+        static Bitmap FundoDaCapa(Image capa, int W, int H)
         {
             var bmp = new Bitmap(W, H, PixelFormat.Format32bppPArgb);
             using (var gg = Graphics.FromImage(bmp))
@@ -2435,6 +2445,8 @@ namespace IlhaDinamica
                     ia.SetWrapMode(WrapMode.TileFlipXY);
                     gg.DrawImage(capa, new Rectangle(0, 0, W, H), (capa.Width - sw) / 2, (capa.Height - sh) * 0.4f, sw, sh, GraphicsUnit.Pixel, ia);
                 }
+                // capa pequena esticada (o Chrome manda a do YouTube com 150x83): realce para devolver as bordas
+                if (esc > 1.3f) Realcar(bmp, 0.9f);
                 using (var lg = new LinearGradientBrush(new Rectangle(0, 0, W, H), Color.Black, Color.Black, 90f))
                 {
                     lg.InterpolationColors = new ColorBlend
@@ -2446,6 +2458,47 @@ namespace IlhaDinamica
                 }
             }
             return bmp;
+        }
+
+        // "Máscara de nitidez": imagem + força × (imagem − versão borrada). O borrão é uma caixa de 5 px
+        // passada duas vezes em cada direção (quase um gaussiano). Roda uma vez por capa.
+        static void Realcar(Bitmap bmp, float forca)
+        {
+            int W = bmp.Width, H = bmp.Height;
+            var bd = bmp.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
+            var px = new byte[W * H * 4];
+            for (int y = 0; y < H; y++) System.Runtime.InteropServices.Marshal.Copy(bd.Scan0 + y * bd.Stride, px, y * W * 4, W * 4);
+            var bl = new float[px.Length]; var tmp = new float[px.Length];
+            for (int i = 0; i < px.Length; i++) bl[i] = px[i];
+            for (int passe = 0; passe < 2; passe++)
+            {
+                Caixa(bl, tmp, W, H, 4); Caixa(tmp, bl, W, H, W * 4);
+            }
+            for (int i = 0; i < px.Length; i++)
+            {
+                if ((i & 3) == 3) continue;   // alfa fica
+                float v = px[i] + forca * (px[i] - bl[i]);
+                px[i] = (byte)(v < 0 ? 0 : v > 255 ? 255 : v);
+            }
+            for (int y = 0; y < H; y++) System.Runtime.InteropServices.Marshal.Copy(px, y * W * 4, bd.Scan0 + y * bd.Stride, W * 4);
+            bmp.UnlockBits(bd);
+        }
+
+        // média de 5 vizinhos numa direção (passo 4 = na linha, W*4 = na coluna)
+        static void Caixa(float[] de, float[] para, int W, int H, int passo)
+        {
+            int linhas = passo == 4 ? H : W, tam = passo == 4 ? W : H;
+            for (int l = 0; l < linhas; l++)
+                for (int c = 0; c < 3; c++)
+                {
+                    int ini = (passo == 4 ? l * W * 4 : l * 4) + c;
+                    for (int k = 0; k < tam; k++)
+                    {
+                        float soma = 0;
+                        for (int d = -2; d <= 2; d++) { int j = Math.Max(0, Math.Min(tam - 1, k + d)); soma += de[ini + j * passo]; }
+                        para[ini + k * passo] = soma / 5;
+                    }
+                }
         }
 
         // player pela metade: capa maior e nome do lado, barra e botões menores embaixo; à direita, o calendário do mês

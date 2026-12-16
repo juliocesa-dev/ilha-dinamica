@@ -19,6 +19,7 @@ namespace IlhaDinamica
         public bool Tem, Tocando, TemTempo, PodeProx = true, PodeAnt = true, PodeBuscar;
         public string Titulo = "", Artista = "", App = "";
         public Bitmap Capa;
+        public byte[] CapaOriginal;   // arquivo da capa como veio (poucos KB): o player com a capa de fundo usa a resolução cheia
         public Color Cor = Color.FromArgb(235, 235, 240);
         public event Action<bool> Mudou;   // true = trocou a música
 
@@ -144,6 +145,7 @@ namespace IlhaDinamica
                         if (bytes != null) try { nova = Decodificar(bytes); } catch { }
                         var velha = Capa;
                         Capa = nova;
+                        CapaOriginal = nova != null ? bytes : null;
                         Cor = nova != null ? CorDe(nova) : Color.FromArgb(235, 235, 240);
                         capaHash = nova != null ? h : "";
                         if (velha != null && !ReferenceEquals(velha, nova)) velha.Dispose();
@@ -189,7 +191,7 @@ namespace IlhaDinamica
         // só para o modo de teste (--retratos)
         public void Simular(string titulo, string artista, string app, Bitmap capa, Color cor, bool tocando, double durS, double posS)
         {
-            Tem = true; Titulo = titulo; Artista = artista; App = app; Capa = capa; Cor = cor; Tocando = false;
+            Tem = true; Titulo = titulo; Artista = artista; App = app; Capa = capa; CapaOriginal = null; Cor = cor; Tocando = false;
             dur = TimeSpan.FromSeconds(durS); pos = TimeSpan.FromSeconds(posS); posQuando = DateTimeOffset.Now; TemTempo = true; PodeBuscar = true;
             Tocando = tocando;
         }
