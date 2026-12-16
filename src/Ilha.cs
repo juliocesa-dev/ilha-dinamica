@@ -20,8 +20,8 @@ namespace IlhaDinamica
     // fica quase transparente (dá para ver e clicar a aba embaixo). Para abrir, encoste o mouse
     // na borda de cima da tela, em cima da ilha. Opcional: "Reservar espaço no topo" (Faixa.cs).
     //
-    // Fluidez: os quadros são feitos no ritmo do monitor (DwmFlush numa thread que só avisa a
-    // janela), e só enquanto alguma coisa se mexe. Parada, a ilha não gasta nada.
+    // Fluidez: os quadros são feitos na frequência do monitor (um timer de alta resolução numa
+    // thread que só avisa a janela), e só enquanto alguma coisa se mexe. Parada, a ilha não gasta nada.
     sealed class Ilha : Form
     {
         readonly Config cfg = Config.Carregar();
@@ -313,6 +313,9 @@ namespace IlhaDinamica
             uint dx = 96, dy;
             try { N.GetDpiForMonitor(monH, 0, out dx, out dy); } catch { }
             s = dx / 96f;
+            var dm = new N.DEVMODE { dmSize = (short)System.Runtime.InteropServices.Marshal.SizeOf(typeof(N.DEVMODE)) };
+            if (N.EnumDisplaySettings(null, -1, ref dm) && dm.dmDisplayFrequency > 1)   // a ilha fica no monitor principal
+                periodoMs = 1000f / Math.Max(30, Math.Min(500, dm.dmDisplayFrequency));
 
             cw = (int)(460 * s); ch = (int)(220 * s);
             winX = mon.L + (mon.R - mon.L - cw) / 2;
@@ -780,15 +783,37 @@ namespace IlhaDinamica
 
         // ---------- ritmo e animação ----------
 
-        // Thread que só marca o tempo: espera o próximo quadro do monitor e avisa a janela.
+        // Thread que só marca o tempo e avisa a janela. O ritmo vem de um timer de alta resolução na
+        // frequência do monitor, com horário fixo para cada quadro (não acumula atraso). O DwmFlush
+        // ficou só de reserva: em monitor de taxa variável (G-Sync/FreeSync) ou com dois monitores
+        // de frequências diferentes ele entrega quadros fora de ritmo (5 ms, 21 ms, 5 ms...), e a
+        // animação parecia travada mesmo com cada quadro custando 0,3 ms.
+        volatile float periodoMs = 1000f / 60;
+
         void LacoRitmo()
         {
+            IntPtr timer = IntPtr.Zero;
+            try { timer = N.CreateWaitableTimerExW(IntPtr.Zero, IntPtr.Zero, 2, 0x1F0003); } catch { }
+            var relogio = Stopwatch.StartNew();
+            double alvo = 0;
             while (true)
             {
                 int r = ritmo;
-                if (r == 0) { acordar.WaitOne(); continue; }
-                if (r == 1) { if (N.DwmFlush() != 0) Thread.Sleep(6); }
-                else acordar.WaitOne(33);
+                if (r == 0) { acordar.WaitOne(); alvo = relogio.Elapsed.TotalMilliseconds; continue; }
+                if (r == 1)
+                {
+                    if (timer == IntPtr.Zero) { if (N.DwmFlush() != 0) Thread.Sleep(6); }
+                    else
+                    {
+                        double per = periodoMs, agora = relogio.Elapsed.TotalMilliseconds;
+                        alvo += per;
+                        if (alvo < agora - per || alvo > agora + 2 * per) alvo = agora + per;   // atrasou demais: recomeça o compasso
+                        long falta = -(long)((alvo - agora) * 10000);
+                        if (falta < 0 && N.SetWaitableTimer(timer, ref falta, 0, IntPtr.Zero, IntPtr.Zero, false))
+                            N.WaitForSingleObject(timer, 100);
+                    }
+                }
+                else { acordar.WaitOne(33); alvo = relogio.Elapsed.TotalMilliseconds; }
                 if (Interlocked.Exchange(ref pendente, 1) == 0)
                     if (!N.PostMessage(hwnd, WM_QUADRO, IntPtr.Zero, IntPtr.Zero)) pendente = 0;
             }
@@ -802,9 +827,14 @@ namespace IlhaDinamica
             acordar.Set();
         }
 
+        // depuração (ILHA_DEBUG): tempo entre quadros e custo de cada um, em %TEMP%\ilha_quadros.txt
+        static readonly bool depurar = Environment.GetEnvironmentVariable("ILHA_DEBUG") != null;
+        readonly List<string> quadrosLog = new List<string>();
+
         void Quadro()
         {
             double t = Agora, dt = Math.Min(1 / 30.0, Math.Max(0.0005, t - ultimo));
+            double intervalo = (t - ultimo) * 1000;
             ultimo = t;
             bool mov = false;
             mov |= mW.Passo(dt);
@@ -814,7 +844,14 @@ namespace IlhaDinamica
             bool fade = t - modoDesde < fadeAtraso + fadeDur + 0.02 || (modo == Modo.Midia && t - trocaEm < 0.55);
             bool eq = (modo == Modo.Midia || (modo == Modo.Aberta && pagina == PAgora)) && midia.Tocando && mA.X > 0.01;
             if (aberta && pagina == PCop && copiados.Itens.Exists(i => i.CopiadoAte > t)) eq = true;   // o "✓" precisa sumir
+            var custo = depurar ? Stopwatch.StartNew() : null;
             Desenhar();
+            if (depurar)
+            {
+                quadrosLog.Add(string.Format(CultureInfo.InvariantCulture, "{0:0.000} {1,6:0.00} {2,6:0.00} {3} W{4:0} H{5:0}", t, intervalo, custo.Elapsed.TotalMilliseconds, modo, mW.X, mH.X));
+                if (!(mov || fade) && quadrosLog.Count > 0)
+                    try { System.IO.File.AppendAllLines(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ilha_quadros.txt"), quadrosLog); quadrosLog.Clear(); } catch { }
+            }
             if (escondidaJogo && !mov && mA.X <= 0.002 && janelaVisivel)
             {
                 N.ShowWindow(hwnd, 0); janelaVisivel = false;
