@@ -90,20 +90,57 @@ namespace IlhaDinamica
             });
         }
 
-        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhOpenQuery(string src, IntPtr ud, out IntPtr q);
-        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhAddEnglishCounter(IntPtr q, string path, IntPtr ud, out IntPtr c);
-        [DllImport("pdh.dll")] static extern int PdhCollectQueryData(IntPtr q);
-        [DllImport("pdh.dll", CharSet = CharSet.Unicode)] static extern int PdhGetFormattedCounterArray(IntPtr c, uint fmt, ref uint size, out uint count, IntPtr buf);
-        [DllImport("pdh.dll")] static extern int PdhCloseQuery(IntPtr q);
+        // pdh.dll é carregada só enquanto a seção está aberta e descarregada ao fechar: carregada, ela segura
+        // uns 6 MB mesmo com a consulta fechada; descarregada, sobra ~1 MB (medido em 16/12/2026).
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadLibrary(string nome);
+        [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr h);
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr h, string nome);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)] delegate int FAbrir(string src, IntPtr ud, out IntPtr q);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi, CharSet = CharSet.Unicode)] delegate int FAdicionar(IntPtr q, string path, IntPtr ud, out IntPtr c);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate int FConsulta(IntPtr q);
+        [UnmanagedFunctionPointer(CallingConvention.Winapi)] delegate int FValores(IntPtr c, uint fmt, ref uint size, out uint count, IntPtr buf);
+        IntPtr pdhDll;
+        FAbrir PdhOpenQuery; FAdicionar PdhAddEnglishCounter; FConsulta PdhCollectQueryData, PdhCloseQuery; FValores PdhGetFormattedCounterArray;
+
+        T Funcao<T>(string nome) where T : class
+        {
+            IntPtr f = GetProcAddress(pdhDll, nome);
+            if (f == IntPtr.Zero) throw new EntryPointNotFoundException(nome);
+            return Marshal.GetDelegateForFunctionPointer(f, typeof(T)) as T;
+        }
+
+        bool CarregarPdh()
+        {
+            if (pdhDll != IntPtr.Zero) return true;
+            pdhDll = LoadLibrary("pdh.dll");
+            if (pdhDll == IntPtr.Zero) return false;
+            try
+            {
+                PdhOpenQuery = Funcao<FAbrir>("PdhOpenQueryW");
+                PdhAddEnglishCounter = Funcao<FAdicionar>("PdhAddEnglishCounterW");
+                PdhCollectQueryData = Funcao<FConsulta>("PdhCollectQueryData");
+                PdhCloseQuery = Funcao<FConsulta>("PdhCloseQuery");
+                PdhGetFormattedCounterArray = Funcao<FValores>("PdhGetFormattedCounterArrayW");
+                return true;
+            }
+            catch { DescarregarPdh(); return false; }
+        }
+
+        void DescarregarPdh()
+        {
+            PdhOpenQuery = null; PdhAddEnglishCounter = null; PdhCollectQueryData = null; PdhCloseQuery = null; PdhGetFormattedCounterArray = null;
+            if (pdhDll != IntPtr.Zero) { FreeLibrary(pdhDll); pdhDll = IntPtr.Zero; }
+        }
 
         int UsoGpu()
         {
             if (semContador) return -1;
             if (pdhQuery == IntPtr.Zero)
             {
-                if (PdhOpenQuery(null, IntPtr.Zero, out pdhQuery) != 0) { pdhQuery = IntPtr.Zero; semContador = true; return -1; }
+                if (!CarregarPdh()) { semContador = true; return -1; }
+                if (PdhOpenQuery(null, IntPtr.Zero, out pdhQuery) != 0) { pdhQuery = IntPtr.Zero; DescarregarPdh(); semContador = true; return -1; }
                 if (PdhAddEnglishCounter(pdhQuery, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out pdhCounter) != 0)
-                { PdhCloseQuery(pdhQuery); pdhQuery = IntPtr.Zero; semContador = true; return -1; }
+                { PdhCloseQuery(pdhQuery); pdhQuery = IntPtr.Zero; DescarregarPdh(); semContador = true; return -1; }
                 PdhCollectQueryData(pdhQuery);   // contador de taxa: precisa de duas leituras
                 Thread.Sleep(300);
             }
@@ -183,6 +220,7 @@ namespace IlhaDinamica
             lock (gpuTrava)
             {
                 if (pdhQuery != IntPtr.Zero) { PdhCloseQuery(pdhQuery); pdhQuery = IntPtr.Zero; pdhCounter = IntPtr.Zero; }
+                DescarregarPdh();
             }
             N.Enxugar();
         }
