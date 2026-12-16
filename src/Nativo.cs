@@ -47,6 +47,7 @@ namespace IlhaDinamica
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr hwnd, StringBuilder s, int n);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder s, int n);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+        [DllImport("user32.dll")] public static extern IntPtr GetClipboardOwner();
         [DllImport("user32.dll")] public static extern bool RegisterShellHookWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern bool DeregisterShellHookWindow(IntPtr hwnd);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string nome);

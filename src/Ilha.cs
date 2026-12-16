@@ -70,6 +70,8 @@ namespace IlhaDinamica
         readonly Mola mY = new Mola(-50, 300, 0.82);
         readonly Mola mA = new Mola(0, 600, 1.0) { Eps = 0.003 };
         readonly Mola mPag = new Mola(0, 380, 0.78) { Eps = 0.002 };   // posição do marcador de seção (em seções)
+        readonly Mola mB = new Mola(0, 240, 0.6) { Eps = 0.002 };   // bolinha do print: 0 dentro da ilha, 1 solta
+        ItemCopiado bolha; double bolhaAte; RectangleF bolhaR; bool bolhaApertada, bolhaClicavel, bolhaArrastando; Point bolhaApertoEm;
 
         float s = 1f;
         N.RECT mon; IntPtr monH;
@@ -246,6 +248,14 @@ namespace IlhaDinamica
             termEntrada = "git commit -m \"terminal na ilha\""; termCursor = 10; entAncora = 4; foto("25_caixa_selecao"); entAncora = -1;
             termFocado = false; termEntrada = ""; termCursor = 0; term.Limpar();
             pagina = 0;
+            // bolinha do print: solta, se soltando (pescoço) e na ilha colada
+            int estiloAntes = cfg.Estilo;
+            cfg.Estilo = 0; aberta = false; aviso = null; midia.Tem = true; notif = 0; priv.Mic = new List<string>();
+            bolha = new ItemCopiado { Imagem = true, Base = Copiados.Miniatura(capa, 160) };
+            foreach (var q in new[] { 0.1, 0.25, 0.4, 0.55, 0.75, 1.0 }) { mB.X = q; foto("27_bolha_" + (int)(q * 100)); }
+            cfg.Estilo = 1; foreach (var q in new[] { 0.1, 0.25, 0.4, 0.55, 0.75, 1.0 }) { mB.X = q; foto("27_bolha_colada_" + (int)(q * 100)); }
+            midia.Tem = false; cfg.Estilo = 0; mB.X = 1; foto("27_bolha_parada");
+            cfg.Estilo = estiloAntes; midia.Tem = true; mB.X = 0; LimparBolha();
             RetratoMenu(pasta);
 
             // leitura de verdade (CPU, RAM, GPU, baterias) e quanto os contadores de GPU pesam
@@ -278,6 +288,7 @@ namespace IlhaDinamica
             faixa = new Faixa();
             sis.Mudou += () => { if (aberta && pagina == PSis) AtualizarAlvo(); };
             copiados.Mudou += () => { if (aberta && pagina == PCop) AtualizarAlvo(); };
+            copiados.PrintNovo += MostrarBolha;
             term.Mudou += () =>
             {
                 // vem da thread do comando: junta várias linhas seguidas num redesenho só
@@ -536,6 +547,7 @@ namespace IlhaDinamica
             crono.Verificar();
             if (!crono.Andando) { AtualizarAlvo(); return; }
             if (janelaVisivel && (modo == Modo.Crono || (aberta && pagina == PTimer))) Pedir();
+            if (bolha != null) AtualizarBolha();
         }
 
         // Arrastar para outro programa. Parar em cima de um app na barra de tarefas deve trazer a janela
@@ -588,6 +600,109 @@ namespace IlhaDinamica
             return b != IntPtr.Zero && N.GetWindowRect(b, out r) && p.X >= r.L && p.X < r.R && p.Y >= r.T && p.Y < r.B;
         }
 
+
+        // ---------- bolinha do print ----------
+        // Print novo: a ponta direita da ilha se solta como uma gota e vira uma bolinha com a miniatura.
+        // Arrastar a bolinha leva o arquivo; clicar abre. Some depois de 5 s (o mouse em cima segura),
+        // voltando para dentro da ilha. Só existe enquanto aparece: nada fica rodando para isso.
+        void MostrarBolha(ItemCopiado it)
+        {
+            if (!cfg.BolhaPrint || !cfg.SecCopiados || escondidaJogo || it == null || it.Base == null) return;
+            bolha = it; bolhaAte = Agora + 5;
+            if (mB.X < 0.05) { mB.X = 0; mB.V = 0; }
+            AtualizarBolha();
+        }
+
+        void AtualizarBolha()
+        {
+            // um aviso na ilha (música nova, microfone...) esconde a bolinha: o tempo dela só corre depois
+            if (bolha != null && !aberta && modo == Modo.Aviso) bolhaAte = Math.Max(bolhaAte, Agora + 3);
+            bool mostra = bolha != null && !aberta && !escondidaJogo && modo != Modo.Aviso && Agora < bolhaAte;
+            if (aberta && mB.X > 0) { mB.X = 0; mB.V = 0; }
+            double alvo = mostra ? 1 : 0;
+            if (mB.Alvo != alvo) { mB.Alvo = alvo; Pedir(); }
+            // enquanto a bolinha está fora, a janela aceita o mouse (o transparente em volta continua deixando passar)
+            bool clicavel = mostra && !aberta;
+            if (!aberta && clicavel != bolhaClicavel) { Atravessar(!clicavel); bolhaClicavel = clicavel; }
+        }
+
+        void LimparBolha()
+        {
+            bolha = null; bolhaR = RectangleF.Empty; bolhaApertada = false;
+            if (!aberta && bolhaClicavel) { Atravessar(true); bolhaClicavel = false; }
+        }
+
+        // A bolinha é um pedaço da própria ilha (Desenhar já encolheu r por CorteBolha):
+        //  - flutuante: sai andando de dentro da ponta direita, da altura exata da ilha, presa por um pescoço
+        //    que afina até soltar; a ilha cede metade do espaço encolhendo;
+        //  - colada: fica parada onde era a ponta e a ilha recua para a esquerda revelando ela. É 4 px mais
+        //    baixa que a ilha e centrada na altura dela (não encosta no topo da tela) e fica a 5 px do corpo,
+        //    por baixo da curvinha do canto, para parecer presa à ilha.
+        bool BolhaColada { get { return cfg.Estilo == 1; } }
+        float DiametroBolha(RectangleF r) { return Math.Max(24 * s, Math.Min(40 * s, r.Height)) - (BolhaColada ? 4 * s : 0); }
+        float VaoBolha { get { return (BolhaColada ? 5 : 7) * s; } }
+        float CedeIlha { get { return BolhaColada ? 1f : 0.5f; } }   // quanto do espaço a ilha cede; o resto a gota anda
+        float CorteBolha(RectangleF r) { return bolha != null && !aberta && mB.X > 0.001 ? (DiametroBolha(r) + VaoBolha) * CedeIlha * (float)Math.Min(1.06, mB.X) : 0; }
+
+        void DesenharBolha(RectangleF r, float aba, float direitaOriginal, bool gota)
+        {
+            double pr = mB.X;
+            if (bolha == null || aberta || pr <= 0.001) { bolhaR = RectangleF.Empty; return; }
+            bool colada = BolhaColada;
+            float R = r.Height / 2, D = DiametroBolha(r), rb = D / 2, borda = r.Right;
+            float cy = r.Y + R;   // no meio da altura da ilha (na colada sobram 2 px em cima e embaixo)
+            // flutuante: de dentro da ponta até 7 px da ilha encolhida; colada: parada onde a ponta terminava
+            float x1 = colada ? direitaOriginal - rb : direitaOriginal - (D + VaoBolha) * CedeIlha + VaoBolha + rb;
+            float x0 = colada ? x1 : direitaOriginal - rb;
+            float cx = x0 + (float)pr * (x1 - x0);
+            // estica um pouco na direção em que anda enquanto se solta (só a que anda), sem passar da altura da ilha
+            float estica = colada ? 1 : 1 + 0.16f * (float)Math.Sin(Math.PI * Math.Max(0, Math.Min(1, pr)));
+            var g0 = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
+            var po = g.PixelOffsetMode; g.PixelOffsetMode = PixelOffsetMode.HighQuality;   // o mesmo nas duas camadas: centros iguais
+            if (gota)
+                using (var b = new SolidBrush(Color.Black))
+                {
+                    // o "pescoço" que liga a gota à ilha enquanto elas estão perto (afina até soltar, antes do vão final)
+                    float vao = cx - rb * estica - borda, solta = VaoBolha * 0.7f;
+                    if (vao < solta)
+                    {
+                        float t = Math.Max(0, Math.Min(1, 1 - vao / solta));
+                        float yc = cy;
+                        float xa = borda - R * 0.35f, xb = cx - rb * 0.3f, ha = R * 0.8f, hb = rb * 0.8f / estica;
+                        float meio = (xa + xb) / 2, hn = Math.Min(ha, hb) * (0.25f + 0.75f * t * t);
+                        using (var p = new GraphicsPath())
+                        {
+                            p.AddBezier(xa, yc - ha, meio, yc - hn, meio, yc - hn, xb, cy - hb);
+                            p.AddLine(xb, cy - hb, xb, cy + hb);
+                            p.AddBezier(xb, cy + hb, meio, yc + hn, meio, yc + hn, xa, yc + ha);
+                            p.CloseFigure();
+                            g.FillPath(b, p);
+                        }
+                    }
+                    g.FillEllipse(b, cx - rb * estica, cy - rb / estica, rb * 2 * estica, rb * 2 / estica);
+                }
+            // miniatura num círculo com o mesmo centro, em coordenadas fracionárias (sem arredondar para o pixel);
+            // na colada ela aparece mais tarde, quando a ilha já recuou de cima dela
+            double ca = Math.Max(0, Math.Min(1, (pr - (colada ? 0.6 : 0.45)) / 0.4));
+            if (!gota && ca > 0 && bolha.Base != null)
+            {
+                float d = Math.Max(1, D - 6 * s);
+                var src = bolha.Base;
+                using (var ia = new ImageAttributes())
+                {
+                    ia.SetColorMatrix(new ColorMatrix { Matrix33 = (float)ca });
+                    using (var tb = new TextureBrush(src, new Rectangle(0, 0, src.Width, src.Height), ia))
+                    {
+                        tb.WrapMode = WrapMode.Clamp;
+                        tb.TranslateTransform(cx - d / 2, cy - d / 2);
+                        tb.ScaleTransform(d / src.Width, d / src.Height);
+                        g.FillEllipse(tb, cx - d / 2, cy - d / 2, d, d);
+                    }
+                }
+            }
+            g.SmoothingMode = g0; g.PixelOffsetMode = po;
+            bolhaR = pr > 0.6 ? new RectangleF(cx - rb - 3 * s, cy - rb - 3 * s, rb * 2 + 6 * s, rb * 2 + 6 * s) : RectangleF.Empty;
+        }
 
         List<int> Paginas()
         {
@@ -675,6 +790,14 @@ namespace IlhaDinamica
             if (modo == Modo.Midia && !MidiaVisivel) AtualizarAlvo();
 
             N.PONTO p; N.GetCursorPos(out p);
+            if (bolha != null)
+            {
+                // mouse em cima segura a bolinha; acabou o tempo, ela volta para dentro da ilha
+                if (bolhaR.Contains(p.X - winX, p.Y - winY) || bolhaApertada || bolhaArrastando) bolhaAte = Math.Max(bolhaAte, t + 1.2);
+                AtualizarBolha();
+                // escondida por um aviso ou pela ilha aberta ela só espera; some de vez quando o tempo acaba
+                if (mB.Alvo == 0 && mB.X < 0.01 && t >= bolhaAte) LimparBolha();
+            }
             bool perto = p.Y < winY + ch + 120 * s && p.X > winX - 120 * s && p.X < winX + cw + 120 * s;
             tPoll.Interval = perto ? 30 : 150;
             if (escondidaJogo) { naBorda = -1; return; }
@@ -686,7 +809,7 @@ namespace IlhaDinamica
                 bool botao = (N.GetAsyncKeyState(0x01) & 0x8000) != 0 || (N.GetAsyncKeyState(0x02) & 0x8000) != 0;
                 bool borda = p.Y <= mon.T + 1 && p.X >= r.X - 6 * s && p.X <= r.Right + 6 * s;
                 var sobre = r; sobre.Inflate(3 * s, 3 * s);
-                bool fant = sobre.Contains(p.X, p.Y) && !borda;
+                bool fant = sobre.Contains(p.X, p.Y) && !borda && !(bolha != null && bolhaR.Contains(p.X - winX, p.Y - winY));
                 if (fant != fantasma) { fantasma = fant; AtualizarAlvo(); }
 
                 if (borda && !botao)
@@ -753,7 +876,7 @@ namespace IlhaDinamica
             sis.TalvezLiberar(double.MaxValue);   // fecha os contadores de GPU e devolve a memória já ao fechar
             aberta = false; saindo = -1; dirPag = 0; apertado = -1;   // a seção fica guardada para a próxima abertura
             if (Agora - abertaDesde > 0.6) notif = 0;   // viu a bolinha: some
-            Atravessar(true);
+            Atravessar(true); bolhaClicavel = false;
             Cursor = Cursors.Default;
             AtualizarAlvo();
         }
@@ -792,6 +915,27 @@ namespace IlhaDinamica
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (!aberta)
+            {
+                // bolinha do print: arrastar leva o arquivo para onde soltar
+                bool sobre = bolha != null && bolhaR.Contains(e.X, e.Y);
+                Cursor = sobre ? Cursors.Hand : Cursors.Default;
+                if (bolhaApertada && e.Button == MouseButtons.Left && !arrastando &&
+                    (Math.Abs(e.X - bolhaApertoEm.X) > SystemInformation.DragSize.Width || Math.Abs(e.Y - bolhaApertoEm.Y) > SystemInformation.DragSize.Height))
+                {
+                    bolhaApertada = false;
+                    var d = bolha != null ? copiados.Dados(bolha) : null;
+                    if (d != null)
+                    {
+                        // enquanto arrasta (passando pela barra de tarefas, trocando de janela) a bolinha espera no lugar
+                        arrastando = true; bolhaArrastando = true;
+                        try { Arrastar(d); } catch { }
+                        arrastando = false; bolhaArrastando = false;
+                    }
+                    bolhaAte = 0; AtualizarBolha();
+                }
+                return;
+            }
             if (arrastandoEnt) { int c2 = ColEntrada(e.X); if (c2 != termCursor) { termCursor = c2; Pedir(); } return; }
             if (arrastandoSel)
             {
@@ -827,6 +971,7 @@ namespace IlhaDinamica
         protected override void OnMouseDown(MouseEventArgs e)
         {
             apertado = -1;
+            if (!aberta && bolha != null && e.Button == MouseButtons.Left && bolhaR.Contains(e.X, e.Y)) { bolhaApertada = true; bolhaApertoEm = e.Location; return; }
             if (!aberta || e.Button != MouseButtons.Left) return;
             if (barraHit.Contains(e.X, e.Y)) { arrastandoBarra = true; barraFr = FracaoBarra(e.X); Pedir(); return; }
             for (int i = 0; i < btnR.Count; i++) if (btnR[i].Contains(e.X, e.Y)) { apertado = i; apertadoEm = e.Location; break; }
@@ -959,7 +1104,18 @@ namespace IlhaDinamica
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            if (!aberta) return;
+            if (!aberta)
+            {
+                // clique na bolinha (sem arrastar): abre o print
+                if (bolhaApertada && bolha != null && bolhaR.Contains(e.X, e.Y))
+                {
+                    var it = bolha;
+                    ThreadPool.QueueUserWorkItem(_ => { it.Pronto.WaitOne(3000); try { Process.Start(it.Caminho); } catch { } });
+                    bolhaAte = 0; AtualizarBolha();
+                }
+                bolhaApertada = false;
+                return;
+            }
             if (arrastandoEnt) { arrastandoEnt = false; if (entAncora == termCursor) entAncora = -1; Pedir(); return; }
             if (arrastandoSel) { arrastandoSel = false; if (!selMoveu) LimparSelecao(); Pedir(); return; }
             if (e.Button == MouseButtons.Right && pagina == PTerm && TemSelecao) { CopiarSelecao(); return; }   // como no Terminal do Windows
@@ -1085,7 +1241,7 @@ namespace IlhaDinamica
             sd.Add(grupo(L.T("Na ilha aberta", "In the open island")));
             ToolStripMenuItem grv = null;
             sd.Add(chave(L.T("Copiados", "Clipboard"), "\uE77F", () => cfg.SecCopiados,
-                v => { cfg.SecCopiados = v; cfg.Salvar(); AplicarSecoes(); if (grv != null) grv.Enabled = v; }));
+                v => { cfg.SecCopiados = v; cfg.Salvar(); AplicarSecoes(); foreach (ToolStripItem x in secoes.DropDownItems) if (x.Tag is Marca && ((Marca)x.Tag).Glifo != null && (((Marca)x.Tag).Glifo == "\uE7F4" || ((Marca)x.Tag).Glifo == "\uE8B9")) x.Enabled = v; }));
             sd.Add(chave(L.T("Uso do PC", "PC usage"), "\uE9D9", () => cfg.SecUso, v => { cfg.SecUso = v; cfg.Salvar(); AplicarSecoes(); }));
             sd.Add(chave(L.T("Bateria dos dispositivos", "Device batteries"), "\uE7F6", () => cfg.SecBaterias, v => { cfg.SecBaterias = v; cfg.Salvar(); AplicarSecoes(); }));
             sd.Add(chave(L.T("Timer e cronômetro", "Timer and stopwatch"), "\uE916", () => cfg.SecTimer, v => { cfg.SecTimer = v; cfg.Salvar(); AplicarSecoes(); }));
@@ -1111,6 +1267,9 @@ namespace IlhaDinamica
             });
             grv.Enabled = cfg.SecCopiados;
             sd.Add(grv);
+            var bol = chave(L.T("Bolinha ao tirar print", "Bubble when taking a screenshot"), "\uE8B9", () => cfg.BolhaPrint, v => { cfg.BolhaPrint = v; cfg.Salvar(); if (!v) { bolhaAte = 0; AtualizarBolha(); } });
+            bol.Enabled = cfg.SecCopiados;
+            sd.Add(bol);
             m.Items.Add(secoes);
 
             // Conteúdo: Player
@@ -1224,6 +1383,7 @@ namespace IlhaDinamica
             mov |= mY.Passo(dt);
             mov |= mA.Passo(dt);
             mov |= mPag.Passo(dt);
+            mov |= mB.Passo(dt);
             bool fade = t - modoDesde < fadeAtraso + fadeDur + 0.02 || (modo == Modo.Midia && t - trocaEm < 0.55);
             bool eq = (modo == Modo.Midia || (modo == Modo.Aberta && pagina == PAgora)) && midia.Tocando && mA.X > 0.01;
             if (aberta && pagina == PCop && copiados.Itens.Exists(i => i.CopiadoAte > t)) eq = true;   // o "✓" precisa sumir
@@ -1279,12 +1439,16 @@ namespace IlhaDinamica
             bool colada = cfg.Estilo == 1;
             float aba = colada ? AbaColada(r) : 0;
             ultimoDesenho = RectangleF.Inflate(r, aba, 0);
+            if (bolha != null && mB.X > 0.001) ultimoDesenho = RectangleF.Union(ultimoDesenho, new RectangleF(r.X, r.Y - 4 * s, r.Width + aba + 60 * s, r.Height + 8 * s));
+            float direitaOriginal = r.Right, corte = CorteBolha(r);
+            if (corte > 0) r.Width = Math.Max(r.Height, r.Width - corte);   // o corpo recua: a ponta virou a bolinha
             if (r.Width > 2 && r.Height > 2 && r.Bottom > 0)
             {
                 float raio = Math.Min(r.Height / 2f, 34 * s);
                 using (var path = colada ? Colada(r, raio, aba) : Pilula(r, raio, false))
                 {
                     using (var b = new SolidBrush(Color.Black)) g.FillPath(b, path);
+                    DesenharBolha(r, aba, direitaOriginal, true);   // a gota preta fica embaixo do conteúdo da ilha
                     double ca = Math.Max(0, Math.Min(1, (Agora - modoDesde - fadeAtraso) / fadeDur));
                     ca = 1 - (1 - ca) * (1 - ca);
                     if (ca > 0)
@@ -1310,6 +1474,7 @@ namespace IlhaDinamica
                         g.ResetClip();
                     }
                 }
+                DesenharBolha(r, aba, direitaOriginal, false);   // e a miniatura por cima
             }
 
             IntPtr scr = N.GetDC(IntPtr.Zero);

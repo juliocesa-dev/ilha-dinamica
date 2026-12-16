@@ -146,6 +146,7 @@ namespace IlhaDinamica
         public bool SecCopiados = true, SecUso = true, SecBaterias, SecTimer = true, SecTerminal = true;
         public bool Gravar;
         public bool Translucida = true;   // parada há uns segundos, a ilha fica meio transparente (aparece de novo com novidade)
+        public bool BolhaPrint = true;   // print novo: bolinha com a miniatura se solta da ilha por uns segundos
         public int PlayerAberto;   // player aberto: 0 inteiro, 1 metade com calendário, 2 capa de fundo
         public int PularVolta = 10, PularFrente = 30;   // segundos dos botões de voltar e avançar do player
         public static readonly int[] OpcoesPulo = { 5, 10, 15, 30, 60 };
@@ -173,6 +174,7 @@ namespace IlhaDinamica
                         c.Translucida = Convert.ToInt32(k.GetValue("Translucida", 1)) != 0;
                         // PlayerDividido era o nome antigo (1.6): ligado = metade
                         c.PlayerAberto = Math.Max(0, Math.Min(2, Convert.ToInt32(k.GetValue("PlayerAberto", Convert.ToInt32(k.GetValue("PlayerDividido", 0)) != 0 ? 1 : 0))));
+                        c.BolhaPrint = Convert.ToInt32(k.GetValue("BolhaPrint", 1)) != 0;
                         c.PularVolta = Pulo(k.GetValue("PularVolta"), 10);
                         c.PularFrente = Pulo(k.GetValue("PularFrente"), 30);
                         var gv = k.GetValue("Gravar");
@@ -197,6 +199,7 @@ namespace IlhaDinamica
                     EsconderParada = false, ReservarTopo = false, Translucida = false,
                     SecCopiados = true, SecUso = true, SecBaterias = false, SecTimer = true, SecTerminal = true,
                     PlayerAberto = 1,           // metade, com calendário
+                    BolhaPrint = true,
                     PularVolta = 10, PularFrente = 10,
                     Gravar = Gravador.Tipo() == Gravador.Captura
                 };
@@ -222,6 +225,7 @@ namespace IlhaDinamica
                     k.SetValue("Gravar", Gravar ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("Translucida", Translucida ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("PlayerAberto", PlayerAberto, RegistryValueKind.DWord);
+                    k.SetValue("BolhaPrint", BolhaPrint ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("PularVolta", PularVolta, RegistryValueKind.DWord);
                     k.SetValue("PularFrente", PularFrente, RegistryValueKind.DWord);
                 }

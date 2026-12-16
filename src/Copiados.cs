@@ -22,6 +22,7 @@ namespace IlhaDinamica
         public int W, H;
         public DateTime Quando;
         public double CopiadoAte;     // mostra o "✓" depois de clicar
+        public bool Anunciado;        // já virou a bolinha de print novo ao lado da ilha
         public readonly ManualResetEvent Pronto = new ManualResetEvent(false);
         public readonly Dictionary<int, Bitmap> Cache = new Dictionary<int, Bitmap>();
 
@@ -49,6 +50,28 @@ namespace IlhaDinamica
         const int Max = 10;
         public readonly List<ItemCopiado> Itens = new List<ItemCopiado>();
         public event Action Mudou;
+        public event Action<ItemCopiado> PrintNovo;   // captura de tela nova (não qualquer imagem copiada)
+
+        void Anunciar(ItemCopiado it)
+        {
+            if (it.Anunciado) return;
+            it.Anunciado = true;
+            if (PrintNovo != null) PrintNovo(it);
+        }
+
+        // a imagem copiada veio da Ferramenta de Captura (Win+Shift+S, PrtScn)? Foto copiada do navegador não conta.
+        static bool DoRecorte()
+        {
+            try
+            {
+                IntPtr dono = N.GetClipboardOwner();
+                if (dono == IntPtr.Zero) return false;
+                uint pid; N.GetWindowThreadProcessId(dono, out pid);
+                string exe = Path.GetFileName(N.Executavel(pid) ?? "").ToLowerInvariant();
+                return exe == "snippingtool.exe" || exe == "screenclippinghost.exe" || exe == "screensketch.exe";
+            }
+            catch { return false; }
+        }
 
         readonly string pasta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IlhaDinamica", "copiados");
         Control dono;
@@ -120,6 +143,7 @@ namespace IlhaDinamica
                 }
                 if (Clipboard.ContainsImage())
                 {
+                    bool recorte = DoRecorte();
                     using (var img = Clipboard.GetImage())
                     {
                         if (img == null) return;
@@ -137,6 +161,7 @@ namespace IlhaDinamica
                         });
                         Inserir(it);
                         Avisar();
+                        if (recorte) Anunciar(it);
                     }
                 }
             }
@@ -211,12 +236,14 @@ namespace IlhaDinamica
                     {
                         if (ult.Proprio) { string velho = ult.Caminho; ThreadPool.QueueUserWorkItem(_ => { ult.Pronto.WaitOne(3000); try { File.Delete(velho); } catch { } }); }
                         ult.Caminho = f; ult.Proprio = false;
+                        Anunciar(ult);
                         return;
                     }
                     var it = new ItemCopiado { Imagem = true, W = img.Width, H = img.Height, Quando = DateTime.Now, Caminho = f, Proprio = false, Base = Miniatura(img, 160) };
                     it.Pronto.Set();
                     Inserir(it);
                     Avisar();
+                    Anunciar(it);
                 }
             }
             catch { }
