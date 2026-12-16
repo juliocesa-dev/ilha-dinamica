@@ -183,6 +183,28 @@ namespace IlhaDinamica
             return c;
         }
 
+        // Padrões de quem instala pela primeira vez (a configuração que o autor usa). Só grava se ainda não
+        // existe configuração nenhuma: atualização não passa por aqui e quem já usa a ilha não perde nada.
+        // Os valores que faltam no registro continuam caindo nos padrões antigos de Carregar(), de propósito.
+        public static void PadraoPrimeiraVez()
+        {
+            try
+            {
+                using (var existe = Registry.CurrentUser.OpenSubKey(Chave)) if (existe != null) return;
+                var c = new Config
+                {
+                    Estilo = 1,                 // colada no topo
+                    EsconderParada = false, ReservarTopo = false, Translucida = false,
+                    SecCopiados = true, SecUso = true, SecBaterias = false, SecTimer = true, SecTerminal = true,
+                    PlayerAberto = 1,           // metade, com calendário
+                    PularVolta = 10, PularFrente = 10,
+                    Gravar = Gravador.Tipo() == Gravador.Captura
+                };
+                c.Salvar();
+            }
+            catch { }
+        }
+
         public void Salvar()
         {
             try

@@ -116,6 +116,7 @@ namespace IlhaDinamica
                 }
 
                 Config.MarcarInicio(ExeInstalado, true);
+                if (!jaTem) Config.PadraoPrimeiraVez();
 
                 using (var k = Registry.CurrentUser.CreateSubKey(ChaveDesinstalar))
                 {
