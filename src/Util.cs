@@ -33,12 +33,32 @@ namespace IlhaDinamica
     {
         public double X, V, Alvo, K, Z, Eps = 0.02;
         public Mola(double x, double k, double z) { X = x; Alvo = x; K = k; Z = z; }
+        // Passo pela solução exata da mola (não por aproximação quadro a quadro): o movimento sai igual
+        // com qualquer intervalo entre quadros, sem tremer quando o monitor varia a taxa (VRR).
         public bool Passo(double dt)
         {
             if (X == Alvo && V == 0) return false;
-            double c = 2 * Math.Sqrt(K) * Z;
-            V += (K * (Alvo - X) - c * V) * dt;
-            X += V * dt;
+            double w = Math.Sqrt(K), x0 = X - Alvo, v0 = V, x, v;
+            if (Z < 0.999)
+            {
+                double wd = w * Math.Sqrt(1 - Z * Z), e = Math.Exp(-Z * w * dt), co = Math.Cos(wd * dt), si = Math.Sin(wd * dt);
+                x = e * (x0 * co + (v0 + Z * w * x0) / wd * si);
+                v = e * (v0 * co - (Z * w * v0 + w * w * x0) / wd * si);
+            }
+            else if (Z < 1.001)
+            {
+                double e = Math.Exp(-w * dt), b = v0 + w * x0;
+                x = (x0 + b * dt) * e;
+                v = (v0 - w * b * dt) * e;
+            }
+            else
+            {
+                double q = Math.Sqrt(Z * Z - 1), r1 = -w * (Z - q), r2 = -w * (Z + q);
+                double c2 = (v0 - r1 * x0) / (r2 - r1), c1 = x0 - c2, e1 = Math.Exp(r1 * dt), e2 = Math.Exp(r2 * dt);
+                x = c1 * e1 + c2 * e2;
+                v = r1 * c1 * e1 + r2 * c2 * e2;
+            }
+            X = Alvo + x; V = v;
             if (Math.Abs(Alvo - X) < Eps && Math.Abs(V) < Eps * 3) { X = Alvo; V = 0; return false; }
             return true;
         }
