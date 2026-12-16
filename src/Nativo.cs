@@ -74,6 +74,7 @@ namespace IlhaDinamica
         public struct APPBARDATA { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage; public uint uEdge; public RECT rc; public IntPtr lParam; }
         [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(uint msg, ref APPBARDATA data);
         [DllImport("dwmapi.dll")] public static extern int DwmFlush();
+        [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr h, int atributo, ref int valor, int tamanho);
         // timer de alta resolução (Windows 10 1803+): marca o ritmo dos quadros sem depender do DwmFlush
         [DllImport("kernel32.dll")] public static extern IntPtr CreateWaitableTimerExW(IntPtr attr, IntPtr nome, uint flags, uint acesso);
         [DllImport("kernel32.dll")] public static extern bool SetWaitableTimer(IntPtr h, ref long quando, int periodo, IntPtr rotina, IntPtr arg, bool retomar);

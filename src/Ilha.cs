@@ -245,6 +245,7 @@ namespace IlhaDinamica
             termEntrada = "git commit -m \"terminal na ilha\""; termCursor = 10; entAncora = 4; foto("25_caixa_selecao"); entAncora = -1;
             termFocado = false; termEntrada = ""; termCursor = 0; term.Limpar();
             pagina = 0;
+            RetratoMenu(pasta);
 
             // leitura de verdade (CPU, RAM, GPU, baterias) e quanto os contadores de GPU pesam
             var sis2 = new Sistema();
@@ -951,30 +952,96 @@ namespace IlhaDinamica
 
         void Menu_()
         {
-            var m = new ContextMenuStrip { Renderer = new MenuEscuro(), ShowImageMargin = true, Font = new Font("Segoe UI", 9f) };
-            var ilha = new ToolStripMenuItem(L.T("Ilha flutuante", "Floating island")) { Checked = cfg.Estilo == 0 };
-            ilha.Click += (a, b) => { cfg.Estilo = 0; cfg.Salvar(); AplicarFaixa(); AtualizarAlvo(); };
-            var topo = new ToolStripMenuItem(L.T("Colada no topo", "Docked to the top")) { Checked = cfg.Estilo == 1 };
-            topo.Click += (a, b) => { cfg.Estilo = 1; cfg.Salvar(); AplicarFaixa(); AtualizarAlvo(); };
-            var res = new ToolStripMenuItem(L.T("Reservar espaço no topo (como no Mac)", "Reserve space at the top (like on a Mac)")) { Checked = cfg.ReservarTopo };
-            res.Click += (a, b) => { cfg.ReservarTopo = !cfg.ReservarTopo; cfg.Salvar(); AplicarFaixa(); };
-            var secoes = new ToolStripMenuItem(L.T("Seções", "Sections"));
-            secoes.DropDown.Renderer = new MenuEscuro();
-            Action<string, Func<bool>, Action<bool>> opc = (nome, ler, gravar) =>
+            var m = CriarMenu();
+            menuAberto = true;
+            m.Closed += (a, b) => { menuAberto = false; BeginInvoke((Action)(() => m.Dispose())); };
+            m.Show(Cursor.Position);
+        }
+
+        // Menu do botão direito, em grupos: Aparência, Conteúdo (Seções e Player) e Sistema.
+        // Chaves e escolhas mudam na hora e deixam o menu aberto; as ações fecham.
+        ContextMenuStrip CriarMenu()
+        {
+            float k = DeviceDpi / 96f;
+            int ic = (int)(24 * k);
+            var m = new ContextMenuStrip();
+            bool manter = false;
+            ToolStripDropDownClosingEventHandler segura = (a, ev) => { if (manter && ev.CloseReason == ToolStripDropDownCloseReason.ItemClicked) ev.Cancel = true; };
+            Action<ToolStripDropDownMenu> preparar = d =>
             {
-                var it = new ToolStripMenuItem(nome) { Checked = ler() };
-                it.Click += (a, b) => { gravar(!ler()); cfg.Salvar(); AplicarSecoes(); };
-                secoes.DropDownItems.Add(it);
+                d.Renderer = new MenuIlha(); d.ShowImageMargin = true; d.ShowCheckMargin = false; d.Font = MenuIlha.Normal;
+                d.ImageScalingSize = new Size(ic, ic); d.Padding = new Padding(0, (int)(5 * k), 0, (int)(5 * k));
+                d.DropShadowEnabled = !MenuIlha.Win11;
+                d.Closing += segura;
+                d.Opening += (a, ev) => MenuIlha.Arredondar(d);
             };
-            opc(L.T("Copiados (textos, imagens e prints)", "Clipboard (text, images and screenshots)"), () => cfg.SecCopiados, v => cfg.SecCopiados = v);
-            opc(L.T("Uso do PC (CPU, RAM, GPU)", "PC usage (CPU, RAM, GPU)"), () => cfg.SecUso, v => cfg.SecUso = v);
-            opc(L.T("Bateria dos dispositivos", "Device batteries"), () => cfg.SecBaterias, v => cfg.SecBaterias = v);
-            opc(L.T("Timer e cronômetro", "Timer and stopwatch"), () => cfg.SecTimer, v => cfg.SecTimer = v);
-            opc("Terminal (PowerShell)", () => cfg.SecTerminal, v => cfg.SecTerminal = v);
-            var grv = new ToolStripMenuItem(L.T("Botão de gravar tela (em Copiados)", "Screen record button (in Clipboard)")) { Checked = cfg.Gravar && tipoGravador != Gravador.Nenhum, Enabled = cfg.SecCopiados };
-            grv.Click += (a, b) =>
+            preparar(m);
+            Action ficar = () => { manter = true; BeginInvoke((Action)(() => manter = false)); };
+            Func<string, string, int, ToolStripMenuItem> item = (texto, glifo, tipo) =>
             {
-                if (!cfg.Gravar)
+                var it = new ToolStripMenuItem(texto) { Tag = new Marca { Glifo = glifo, Tipo = tipo }, Padding = new Padding(0, (int)(4 * k), 0, (int)(4 * k)) };
+                if (tipo == 1 || tipo == 2) it.ShortcutKeyDisplayString = "\u2003\u2003\u2003";   // espaço da chave / do ✓
+                return it;
+            };
+            Func<string, ToolStripMenuItem> grupo = t => new ToolStripMenuItem(t.ToUpperInvariant())
+            {
+                Enabled = false, Tag = new Marca { Tipo = 3 }, Padding = new Padding(0, (int)(6 * k), 0, 0)
+            };
+            Func<string, string, Func<bool>, Action<bool>, ToolStripMenuItem> chave = (texto, glifo, ler, gravar) =>
+            {
+                var it = item(texto, glifo, 1); it.Checked = ler();
+                it.Click += (a, b) => { ficar(); gravar(!ler()); it.Checked = ler(); if (it.Owner != null) it.Owner.Invalidate(); };
+                return it;
+            };
+            Action<ToolStripItemCollection, string[], string[], int[], Func<int>, Action<int>> escolhas = (destino, textos, glifos, valores, ler, gravar) =>
+            {
+                var lista = new List<ToolStripMenuItem>();
+                for (int i = 0; i < textos.Length; i++)
+                {
+                    int v = valores[i];
+                    var it = item(textos[i], glifos != null ? glifos[i] : null, 2); it.Checked = ler() == v;
+                    it.Click += (a, b) => { ficar(); gravar(v); foreach (var x in lista) x.Checked = x == it; if (it.Owner != null) it.Owner.Invalidate(); };
+                    lista.Add(it); destino.Add(it);
+                }
+            };
+            Func<string, string, ToolStripMenuItem> submenu = (texto, glifo) =>
+            {
+                var it = item(texto, glifo, 0);
+                preparar((ToolStripDropDownMenu)it.DropDown);
+                return it;
+            };
+
+            var cab = new ToolStripMenuItem(Program.NomeBonito) { Enabled = false, Tag = new Marca { Tipo = 4, Direita = Program.Versao }, Padding = new Padding(0, (int)(4 * k), 0, (int)(4 * k)) };
+            m.Items.Add(cab);
+            m.Items.Add(new ToolStripSeparator());
+
+            // Aparência
+            m.Items.Add(grupo(L.T("Aparência", "Appearance")));
+            escolhas(m.Items, new[] { L.T("Ilha flutuante", "Floating island"), L.T("Colada no topo", "Docked to the top") }, new[] { "\uE7FB", "\uE737" },
+                new[] { 0, 1 }, () => cfg.Estilo, v => { cfg.Estilo = v; cfg.Salvar(); AplicarFaixa(); AtualizarAlvo(); });
+            m.Items.Add(chave(L.T("Reservar espaço no topo", "Reserve space at the top"), "\uE9A6", () => cfg.ReservarTopo,
+                v => { cfg.ReservarTopo = v; cfg.Salvar(); AplicarFaixa(); }));
+            m.Items.Add(chave(L.T("Translúcida quando parada", "Fade when idle"), "\uE81E", () => cfg.Translucida,
+                v => { cfg.Translucida = v; cfg.Salvar(); Atividade(); AtualizarAlvo(); }));
+            m.Items.Add(chave(L.T("Esconder quando não houver nada", "Hide when there's nothing to show"), "\uE7B3", () => cfg.EsconderParada,
+                v => { cfg.EsconderParada = v; cfg.Salvar(); AtualizarAlvo(); }));
+
+            // Conteúdo: Seções
+            m.Items.Add(grupo(L.T("Conteúdo", "Content")));
+            var secoes = submenu(L.T("Seções", "Sections"), "\uECAA");
+            var sd = secoes.DropDownItems;
+            sd.Add(grupo(L.T("Na ilha aberta", "In the open island")));
+            ToolStripMenuItem grv = null;
+            sd.Add(chave(L.T("Copiados", "Clipboard"), "\uE77F", () => cfg.SecCopiados,
+                v => { cfg.SecCopiados = v; cfg.Salvar(); AplicarSecoes(); if (grv != null) grv.Enabled = v; }));
+            sd.Add(chave(L.T("Uso do PC", "PC usage"), "\uE9D9", () => cfg.SecUso, v => { cfg.SecUso = v; cfg.Salvar(); AplicarSecoes(); }));
+            sd.Add(chave(L.T("Bateria dos dispositivos", "Device batteries"), "\uE7F6", () => cfg.SecBaterias, v => { cfg.SecBaterias = v; cfg.Salvar(); AplicarSecoes(); }));
+            sd.Add(chave(L.T("Timer e cronômetro", "Timer and stopwatch"), "\uE916", () => cfg.SecTimer, v => { cfg.SecTimer = v; cfg.Salvar(); AplicarSecoes(); }));
+            sd.Add(chave(L.T("Terminal (PowerShell)", "Terminal (PowerShell)"), "\uE756", () => cfg.SecTerminal, v => { cfg.SecTerminal = v; cfg.Salvar(); AplicarSecoes(); }));
+            sd.Add(grupo(L.T("Em Copiados", "In Clipboard")));
+            grv = chave(L.T("Botão de gravar tela", "Screen record button"), "\uE7F4", () => cfg.Gravar && tipoGravador != Gravador.Nenhum, v =>
+            {
+                if (v)
                 {
                     if (tipoGravador == Gravador.Nenhum)
                     {
@@ -986,53 +1053,62 @@ namespace IlhaDinamica
                         "This PC doesn't have Snipping Tool recording (it's a Windows 11 feature).\n\nThe island will use the Xbox Game Bar (Win+Alt+R). It records the window in front, without picking an area, and it has to be turned on in Settings > Gaming > Xbox Game Bar. To stop recording, click the button again.\n\nTurn it on anyway?"),
                         Program.NomeBonito, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
                 }
-                cfg.Gravar = !cfg.Gravar; cfg.Salvar();
+                cfg.Gravar = v; cfg.Salvar();
                 if (!cfg.Gravar) { copiados.PararGravacao(); gravandoBarra = false; }
                 AtualizarAlvo();
-            };
-            secoes.DropDownItems.Add(new ToolStripSeparator());
-            secoes.DropDownItems.Add(grv);
-            var pulo = new ToolStripMenuItem(L.T("Player", "Player"));
-            pulo.DropDownItems.Add(new ToolStripMenuItem(L.T("Aberto", "Open")) { Enabled = false });
-            string[] jeitos = { L.T("   Inteiro", "   Full"), L.T("   Metade, com calendário", "   Half, with a calendar"), L.T("   Capa de fundo", "   Cover as background") };
-            for (int j = 0; j < jeitos.Length; j++)
-            {
-                int v = j;
-                var it = new ToolStripMenuItem(jeitos[j]) { Checked = cfg.PlayerAberto == v };
-                it.Click += (a, b) => { cfg.PlayerAberto = v; cfg.Salvar(); AtualizarAlvo(); };
-                pulo.DropDownItems.Add(it);
-            }
-            pulo.DropDownItems.Add(new ToolStripSeparator());
-            Action<string, Func<int>, Action<int>> grupo = (nome, ler, gravar) =>
-            {
-                pulo.DropDownItems.Add(new ToolStripMenuItem(nome) { Enabled = false });
-                foreach (int n in Config.OpcoesPulo)
-                {
-                    int v = n;
-                    var it = new ToolStripMenuItem("   " + v + L.T(" segundos", " seconds")) { Checked = ler() == v };
-                    it.Click += (a, b) => { gravar(v); cfg.Salvar(); AtualizarAlvo(); };
-                    pulo.DropDownItems.Add(it);
-                }
-            };
-            grupo(L.T("Pular para trás", "Skip back"), () => cfg.PularVolta, v => cfg.PularVolta = v);
-            pulo.DropDownItems.Add(new ToolStripSeparator());
-            grupo(L.T("Pular para frente", "Skip forward"), () => cfg.PularFrente, v => cfg.PularFrente = v);
-            var trn = new ToolStripMenuItem(L.T("Ficar translúcida quando parada", "Fade when idle")) { Checked = cfg.Translucida };
-            trn.Click += (a, b) => { cfg.Translucida = !cfg.Translucida; cfg.Salvar(); Atividade(); AtualizarAlvo(); };
-            var esc = new ToolStripMenuItem(L.T("Esconder quando não houver nada", "Hide when there's nothing to show")) { Checked = cfg.EsconderParada };
-            esc.Click += (a, b) => { cfg.EsconderParada = !cfg.EsconderParada; cfg.Salvar(); AtualizarAlvo(); };
-            var ini = new ToolStripMenuItem(L.T("Iniciar com o Windows", "Start with Windows")) { Checked = Config.IniciaComWindows };
-            ini.Click += (a, b) => { Config.IniciaComWindows = !Config.IniciaComWindows; };
-            var atu = new ToolStripMenuItem(L.T("Procurar atualização", "Check for updates")) { Enabled = !procurandoAtualizacao };
+            });
+            grv.Enabled = cfg.SecCopiados;
+            sd.Add(grv);
+            m.Items.Add(secoes);
+
+            // Conteúdo: Player
+            var player = submenu(L.T("Player", "Player"), "\uE8D6");
+            var pd = player.DropDownItems;
+            pd.Add(grupo(L.T("Aberto", "Open")));
+            escolhas(pd, new[] { L.T("Inteiro", "Full"), L.T("Metade, com calendário", "Half, with a calendar"), L.T("Capa de fundo", "Cover as background") },
+                new[] { "\uE8A1", "\uE8A0", "\uE8B9" }, new[] { 0, 1, 2 }, () => cfg.PlayerAberto, v => { cfg.PlayerAberto = v; cfg.Salvar(); AtualizarAlvo(); });
+            var pulos = new string[Config.OpcoesPulo.Length];
+            for (int i = 0; i < pulos.Length; i++) pulos[i] = Config.OpcoesPulo[i] + L.T(" segundos", " seconds");
+            pd.Add(grupo(L.T("Pular para trás", "Skip back")));
+            escolhas(pd, pulos, null, Config.OpcoesPulo, () => cfg.PularVolta, v => { cfg.PularVolta = v; cfg.Salvar(); AtualizarAlvo(); });
+            pd.Add(grupo(L.T("Pular para frente", "Skip forward")));
+            escolhas(pd, pulos, null, Config.OpcoesPulo, () => cfg.PularFrente, v => { cfg.PularFrente = v; cfg.Salvar(); AtualizarAlvo(); });
+            m.Items.Add(player);
+
+            // Sistema
+            m.Items.Add(grupo(L.T("Sistema", "System")));
+            m.Items.Add(chave(L.T("Iniciar com o Windows", "Start with Windows"), "\uE7E8", () => Config.IniciaComWindows, v => Config.IniciaComWindows = v));
+            var atu = item(L.T("Procurar atualização", "Check for updates"), "\uE895", 0);
+            atu.Enabled = !procurandoAtualizacao;
             atu.Click += (a, b) => ProcurarAtualizacao();
-            var des = new ToolStripMenuItem(L.T("Desinstalar…", "Uninstall…")) { Enabled = Program.Instalada };
+            var des = item(L.T("Desinstalar…", "Uninstall…"), "\uE74D", 0);
+            des.Enabled = Program.Instalada;
             des.Click += (a, b) => { try { Process.Start(Application.ExecutablePath, "--desinstalar"); } catch { } };
-            var sair = new ToolStripMenuItem(L.T("Sair", "Quit"));
+            var sair = item(L.T("Sair", "Quit"), "\uE8BB", 0);
             sair.Click += (a, b) => Application.Exit();
-            m.Items.AddRange(new ToolStripItem[] { ilha, topo, res, new ToolStripSeparator(), secoes, pulo, trn, esc, ini, new ToolStripSeparator(), atu, des, sair });
-            menuAberto = true;
-            m.Closed += (a, b) => { menuAberto = false; BeginInvoke((Action)(() => m.Dispose())); };
-            m.Show(Cursor.Position);
+            m.Items.AddRange(new ToolStripItem[] { atu, des, new ToolStripSeparator(), sair });
+            return m;
+        }
+
+        // retratos: o menu e os submenus desenhados num PNG, sem abrir na tela
+        void RetratoMenu(string pasta)
+        {
+            var m = CriarMenu();
+            var lista = new List<ToolStripDropDown> { m };
+            foreach (ToolStripItem it in m.Items) { var mi = it as ToolStripMenuItem; if (mi != null && mi.HasDropDownItems) lista.Add(mi.DropDown); }
+            int n = 0;
+            foreach (var d in lista)
+            {
+                d.PerformLayout();
+                var tam = d.GetPreferredSize(Size.Empty);
+                d.Size = tam;
+                using (var bmp = new Bitmap(tam.Width, tam.Height))
+                {
+                    d.DrawToBitmap(bmp, new Rectangle(Point.Empty, tam));
+                    bmp.Save(System.IO.Path.Combine(pasta, "26_menu_" + (n++) + ".png"), ImageFormat.Png);
+                }
+            }
+            m.Dispose();
         }
 
         // ---------- ritmo e animação ----------
