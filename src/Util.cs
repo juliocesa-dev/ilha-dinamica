@@ -108,7 +108,10 @@ namespace IlhaDinamica
         // seções da ilha aberta (cada uma desligada não gasta nada)
         public bool SecCopiados = true, SecUso = true, SecBaterias, SecTimer = true;
         public bool Gravar;
-        public bool Translucida = true;   // parada há uns segundos, a ilha fica meio transparente (aparece de novo com novidade)   // botão "Gravar tela" em Copiados (ligado por padrão só onde há a Ferramenta de Captura)
+        public bool Translucida = true;   // parada há uns segundos, a ilha fica meio transparente (aparece de novo com novidade)
+        public int PularVolta = 10, PularFrente = 30;   // segundos dos botões de voltar e avançar do player
+        public static readonly int[] OpcoesPulo = { 5, 10, 15, 30, 60 };
+        static int Pulo(object v, int padrao) { int n = Convert.ToInt32(v ?? padrao); return n >= 1 && n <= 600 ? n : padrao; }
 
         const string Chave = @"Software\IlhaDinamica";
         const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -129,6 +132,8 @@ namespace IlhaDinamica
                         c.SecBaterias = Convert.ToInt32(k.GetValue("SecBaterias", 0)) != 0;
                         c.SecTimer = Convert.ToInt32(k.GetValue("SecTimer", 1)) != 0;
                         c.Translucida = Convert.ToInt32(k.GetValue("Translucida", 1)) != 0;
+                        c.PularVolta = Pulo(k.GetValue("PularVolta"), 10);
+                        c.PularFrente = Pulo(k.GetValue("PularFrente"), 30);
                         var gv = k.GetValue("Gravar");
                         c.Gravar = gv != null ? Convert.ToInt32(gv) != 0 : Gravador.Tipo() == Gravador.Captura;
                     }
@@ -152,6 +157,8 @@ namespace IlhaDinamica
                     k.SetValue("SecTimer", SecTimer ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("Gravar", Gravar ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("Translucida", Translucida ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("PularVolta", PularVolta, RegistryValueKind.DWord);
+                    k.SetValue("PularFrente", PularFrente, RegistryValueKind.DWord);
                 }
             }
             catch { }

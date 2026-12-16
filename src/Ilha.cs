@@ -56,7 +56,7 @@ namespace IlhaDinamica
         int cw, ch, winX, winY;
         IntPtr telaDC, telaBmp, telaOld, telaBits;
         Bitmap tela; Graphics g;
-        Font fTit, fSub, fMini, fRel, fIco, fIcoG;
+        Font fTit, fSub, fMini, fRel, fIco, fIcoG, fPulo;
         readonly StringFormat sfE = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
         readonly StringFormat sfD = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
         readonly StringFormat sfC = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
@@ -102,7 +102,7 @@ namespace IlhaDinamica
         const string GVideo = "\uE714";
         readonly int tipoGravador = Gravador.Tipo();
         bool gravandoBarra, foraDaCaptura;
-        const string GTimer = "\uE916", GVolta10 = "\uED3C", GFrente30 = "\uED3D", GFechar = "\uE711", GZerar = "\uE72C";
+        const string GTimer = "\uE916", GFechar = "\uE711", GZerar = "\uE72C";
         const string GMic = "", GCam = "", GOk = "", GInfo = "", GMusica = "";
 
         double Agora { get { return rel.Elapsed.TotalSeconds; } }
@@ -369,6 +369,7 @@ namespace IlhaDinamica
             fAnel = new Font("Segoe UI Semibold", 12.5f * s, GraphicsUnit.Pixel);
             fCard = new Font("Segoe UI", 11f * s, GraphicsUnit.Pixel);
             fIcoM = FonteIcone(19f * s);
+            fPulo = new Font("Segoe UI Semibold", 10.5f * s, GraphicsUnit.Pixel);
         }
 
         static Font FonteIcone(float px)
@@ -765,6 +766,21 @@ namespace IlhaDinamica
             };
             secoes.DropDownItems.Add(new ToolStripSeparator());
             secoes.DropDownItems.Add(grv);
+            var pulo = new ToolStripMenuItem("Botões de pular do player");
+            Action<string, Func<int>, Action<int>> grupo = (nome, ler, gravar) =>
+            {
+                pulo.DropDownItems.Add(new ToolStripMenuItem(nome) { Enabled = false });
+                foreach (int n in Config.OpcoesPulo)
+                {
+                    int v = n;
+                    var it = new ToolStripMenuItem("   " + v + " segundos") { Checked = ler() == v };
+                    it.Click += (a, b) => { gravar(v); cfg.Salvar(); AtualizarAlvo(); };
+                    pulo.DropDownItems.Add(it);
+                }
+            };
+            grupo("Voltar", () => cfg.PularVolta, v => cfg.PularVolta = v);
+            pulo.DropDownItems.Add(new ToolStripSeparator());
+            grupo("Avançar", () => cfg.PularFrente, v => cfg.PularFrente = v);
             var trn = new ToolStripMenuItem("Ficar translúcida quando parada") { Checked = cfg.Translucida };
             trn.Click += (a, b) => { cfg.Translucida = !cfg.Translucida; cfg.Salvar(); Atividade(); AtualizarAlvo(); };
             var esc = new ToolStripMenuItem("Esconder quando não houver nada") { Checked = cfg.EsconderParada };
@@ -775,7 +791,7 @@ namespace IlhaDinamica
             des.Click += (a, b) => { try { Process.Start(Application.ExecutablePath, "--desinstalar"); } catch { } };
             var sair = new ToolStripMenuItem("Sair");
             sair.Click += (a, b) => Application.Exit();
-            m.Items.AddRange(new ToolStripItem[] { ilha, topo, res, new ToolStripSeparator(), secoes, trn, esc, ini, new ToolStripSeparator(), des, sair });
+            m.Items.AddRange(new ToolStripItem[] { ilha, topo, res, new ToolStripSeparator(), secoes, pulo, trn, esc, ini, new ToolStripSeparator(), des, sair });
             menuAberto = true;
             m.Closed += (a, b) => { menuAberto = false; BeginInvoke((Action)(() => m.Dispose())); };
             m.Show(Cursor.Position);
@@ -1461,10 +1477,11 @@ namespace IlhaDinamica
             float cy = Px(r.Bottom - p - 15 * s), cx = Px(r.X + r.Width / 2 - 5 * s), br = 20 * s;
             if (midia.TemTempo && midia.PodeBuscar)
             {
-                Botao(new RectangleF(cx - 128 * s - br, cy - br, br * 2, br * 2), () => midia.Pular(-10), true,
-                    c => Texto(GVolta10, fIcoM, c, new RectangleF(cx - 128 * s - br, cy - br, br * 2, br * 2), sfC), ca);
-                Botao(new RectangleF(cx + 128 * s - br, cy - br, br * 2, br * 2), () => midia.Pular(30), true,
-                    c => Texto(GFrente30, fIcoM, c, new RectangleF(cx + 128 * s - br, cy - br, br * 2, br * 2), sfC), ca);
+                int sv = cfg.PularVolta, sf = cfg.PularFrente;
+                Botao(new RectangleF(cx - 128 * s - br, cy - br, br * 2, br * 2), () => midia.Pular(-sv), true,
+                    c => IconePulo(cx - 128 * s, cy, 21 * s, c, sv, true), ca);
+                Botao(new RectangleF(cx + 128 * s - br, cy - br, br * 2, br * 2), () => midia.Pular(sf), true,
+                    c => IconePulo(cx + 128 * s, cy, 21 * s, c, sf, false), ca);
             }
             Botao(new RectangleF(cx - 64 * s - br, cy - br, br * 2, br * 2), midia.Anterior, midia.PodeAnt, c => Pular(cx - 64 * s, cy, 16 * s, c, true), ca);
             Botao(new RectangleF(cx - br, cy - br, br * 2, br * 2), midia.PlayPause, true, c => { if (midia.Tocando) Pausa(cx, cy, 20 * s, c); else Play(cx, cy, 20 * s, c); }, ca);
@@ -1544,6 +1561,24 @@ namespace IlhaDinamica
                 using (var p = Pilula(new RectangleF(cx - gap / 2 - w, cy - t / 2, w, t), w * 0.3f, false)) g.FillPath(b, p);
                 using (var p = Pilula(new RectangleF(cx + gap / 2, cy - t / 2, w, t), w * 0.3f, false)) g.FillPath(b, p);
             }
+        }
+
+        // seta em arco com o número de segundos embaixo (↺ 10 / 30 ↻). Desenhada aqui e não com os
+        // ícones da fonte, que só têm "10" para trás e "30" para frente.
+        void IconePulo(float cx, float cy, float t, Color c, int seg, bool tras)
+        {
+            float R = t * 0.46f, oy = cy - t * 0.02f;
+            using (var pen = new Pen(c, Math.Max(1.2f, t * 0.085f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawArc(pen, cx - R, oy - R, 2 * R, 2 * R, 195, 150);
+            double ang = (tras ? 195 : 345) * Math.PI / 180;
+            float ex = cx + R * (float)Math.Cos(ang), ey = oy + R * (float)Math.Sin(ang);
+            float dx = tras ? (float)Math.Sin(ang) : -(float)Math.Sin(ang), dy = tras ? -(float)Math.Cos(ang) : (float)Math.Cos(ang);
+            float a = t * 0.27f, nx = -dy, ny = dx;
+            using (var b = new SolidBrush(c))
+                Triangulo(b, new PointF(ex + dx * a * 0.6f, ey + dy * a * 0.6f),
+                    new PointF(ex - dx * a * 0.25f + nx * a * 0.5f, ey - dy * a * 0.25f + ny * a * 0.5f),
+                    new PointF(ex - dx * a * 0.25f - nx * a * 0.5f, ey - dy * a * 0.25f - ny * a * 0.5f));
+            Texto(seg.ToString(CultureInfo.InvariantCulture), fPulo, c, new RectangleF(cx - t, oy - t * 0.2f, 2 * t, t * 0.62f), sfC);
         }
 
         // dois triângulos (⏮ / ⏭)
