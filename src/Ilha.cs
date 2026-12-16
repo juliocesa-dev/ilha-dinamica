@@ -225,7 +225,9 @@ namespace IlhaDinamica
             trocaEm = -100; foto("19b_titulo_com_quebras"); aberta = true; foto("19c_aberta_titulo_com_quebras"); aberta = false;
             trocaEm = -100;
             aberta = true; sobreBarra = true; foto("20_aberta_barra_grossa"); sobreBarra = false;
+            cfg.PlayerDividido = true; foto("20b_player_dividido"); cfg.PlayerDividido = false;
             midia.Simular("Blinding Lights", "The Weeknd", "Spotify", capa, Color.FromArgb(255, 110, 160), true, 200, 71);
+            cfg.PlayerDividido = true; foto("20c_player_dividido"); cfg.PlayerDividido = false;
             pagina = PTerm; aberta = true; foto("21_terminal_vazio");
             term.Simular(@"C:\Users\User\IlhaDinamica", "> git status", "On branch main", "Your branch is up to date with 'origin/main'.", "",
                 "nothing to commit, working tree clean", "> Get-Item nada",
@@ -563,7 +565,7 @@ namespace IlhaDinamica
             }
             if (pagina == PTimer) { w = 400; h = crono.ModoTimer ? 142 : 104; return; }
             if (pagina == PTerm) { w = 400; h = 200; return; }
-            if (midia.Tem) { w = 400; h = midia.TemTempo ? 166 : 136; return; }
+            if (midia.Tem) { w = 400; h = midia.TemTempo || cfg.PlayerDividido ? 166 : 136; return; }
             int linhas = (priv.Mic.Count > 0 ? 1 : 0) + (priv.Cam.Count > 0 ? 1 : 0) + (notif > 0 ? 1 : 0);
             w = 320; h = 100 + linhas * 26;
         }
@@ -975,7 +977,14 @@ namespace IlhaDinamica
             };
             secoes.DropDownItems.Add(new ToolStripSeparator());
             secoes.DropDownItems.Add(grv);
-            var pulo = new ToolStripMenuItem(L.T("Botões de pular do player", "Player skip buttons"));
+            var pulo = new ToolStripMenuItem(L.T("Player", "Player"));
+            pulo.DropDownItems.Add(new ToolStripMenuItem(L.T("Aberto", "Open")) { Enabled = false });
+            var inteiro = new ToolStripMenuItem(L.T("   Inteiro", "   Full")) { Checked = !cfg.PlayerDividido };
+            var metade = new ToolStripMenuItem(L.T("   Metade, com calendário", "   Half, with a calendar")) { Checked = cfg.PlayerDividido };
+            inteiro.Click += (a, b) => { cfg.PlayerDividido = false; cfg.Salvar(); AtualizarAlvo(); };
+            metade.Click += (a, b) => { cfg.PlayerDividido = true; cfg.Salvar(); AtualizarAlvo(); };
+            pulo.DropDownItems.Add(inteiro); pulo.DropDownItems.Add(metade);
+            pulo.DropDownItems.Add(new ToolStripSeparator());
             Action<string, Func<int>, Action<int>> grupo = (nome, ler, gravar) =>
             {
                 pulo.DropDownItems.Add(new ToolStripMenuItem(nome) { Enabled = false });
@@ -987,9 +996,9 @@ namespace IlhaDinamica
                     pulo.DropDownItems.Add(it);
                 }
             };
-            grupo(L.T("Voltar", "Back"), () => cfg.PularVolta, v => cfg.PularVolta = v);
+            grupo(L.T("Pular para trás", "Skip back"), () => cfg.PularVolta, v => cfg.PularVolta = v);
             pulo.DropDownItems.Add(new ToolStripSeparator());
-            grupo(L.T("Avançar", "Forward"), () => cfg.PularFrente, v => cfg.PularFrente = v);
+            grupo(L.T("Pular para frente", "Skip forward"), () => cfg.PularFrente, v => cfg.PularFrente = v);
             var trn = new ToolStripMenuItem(L.T("Ficar translúcida quando parada", "Fade when idle")) { Checked = cfg.Translucida };
             trn.Click += (a, b) => { cfg.Translucida = !cfg.Translucida; cfg.Salvar(); Atividade(); AtualizarAlvo(); };
             var esc = new ToolStripMenuItem(L.T("Esconder quando não houver nada", "Hide when there's nothing to show")) { Checked = cfg.EsconderParada };
@@ -1372,7 +1381,7 @@ namespace IlhaDinamica
                 case PSis: DesenharSistema(r, ca); break;
                 case PTimer: DesenharTimer(r, ca); break;
                 case PTerm: DesenharTerminal(r, ca); break;
-                default: if (midia.Tem) AbertaMidia(r, ca); else AbertaRelogio(r, ca); break;
+                default: if (!midia.Tem) AbertaRelogio(r, ca); else if (cfg.PlayerDividido) AbertaMidiaDividida(r, ca); else AbertaMidia(r, ca); break;
             }
             g.Restore(st);
 
@@ -2015,41 +2024,103 @@ namespace IlhaDinamica
             Equalizador(r.Right - p - 10 * s, r.Y + p + 11 * s, 15 * s, ca);
             Pontinhos(r.Right - p - 28 * s, r.Y + p + 11 * s, ca);
 
-            float y = r.Y + p + lado + 15 * s;
-            barraHit = RectangleF.Empty;
-            if (midia.TemTempo)
-            {
-                var dur = midia.Duracao; var pos = midia.PosicaoAgora();
-                float fr = dur.TotalSeconds > 0 ? (float)(pos.TotalSeconds / dur.TotalSeconds) : 0;
-                if (arrastandoBarra) { fr = barraFr; pos = TimeSpan.FromSeconds(dur.TotalSeconds * fr); }
-                // a barra engrossa com o mouse em cima: clique ou arraste para ir a outro ponto
-                bool grossa = midia.PodeBuscar && (sobreBarra || arrastandoBarra);
-                float alt = Px((grossa ? 7 : 4) * s), cyb = y + 2 * s;
-                var barra = new RectangleF(Px(r.X + p), Px(cyb - alt / 2), Px(r.Width - 2 * p - 10 * s), alt);
-                barraR = barra;
-                if (midia.PodeBuscar) barraHit = new RectangleF(barra.X - 4 * s, cyb - 9 * s, barra.Width + 8 * s, 18 * s);
-                using (var b = new SolidBrush(A(Color.FromArgb(50, 255, 255, 255), ca)))
-                using (var pa = Pilula(barra, alt / 2, false)) g.FillPath(b, pa);
-                if (fr > 0)
-                    using (var b = new SolidBrush(A(Color.FromArgb(235, 255, 255, 255), ca)))
-                    using (var pa = Pilula(new RectangleF(barra.X, barra.Y, Math.Max(alt, barra.Width * fr), barra.Height), alt / 2, false)) g.FillPath(b, pa);
-                Color ct = grossa ? Cinza : CinzaEsc;
-                Texto(Tempo(pos), fMini, A(ct, ca), new RectangleF(barra.X, y + 7 * s, 80 * s, 17 * s), sfE);
-                Texto("-" + Tempo(dur - pos), fMini, A(ct, ca), new RectangleF(barra.Right - 80 * s, y + 7 * s, 80 * s, 17 * s), sfD);
-            }
+            BarraTempo(r.X + p, r.Width - 2 * p - 10 * s, r.Y + p + lado + 15 * s, ca);
+            Controles(Px(r.X + r.Width / 2 - 5 * s), Px(r.Bottom - p - 15 * s), 64 * s, 20 * s, 21 * s, 16 * s, 20 * s, ca);
+        }
 
-            float cy = Px(r.Bottom - p - 15 * s), cx = Px(r.X + r.Width / 2 - 5 * s), br = 20 * s;
+        // player pela metade: capa maior e nome do lado, barra e botões menores embaixo; à direita, o calendário do mês
+        void AbertaMidiaDividida(RectangleF r, double ca)
+        {
+            float p = 16 * s, lado = 64 * s, meio = Px(r.X + r.Width / 2);
+            Capa(r.X + p, r.Y + p, lado, 18 * s, ca);
+            float tx = r.X + p + lado + 11 * s, tw = meio - 4 * s - tx;
+            Texto(midia.Titulo, fTit, A(Color.White, ca), new RectangleF(tx, r.Y + p + 3 * s, tw, 21 * s), sfE);
+            Texto(midia.Artista, fSub, A(Cinza, ca), new RectangleF(tx, r.Y + p + 23 * s, tw, 19 * s), sfE);
+            float ey = r.Y + p + lado - 10 * s;
+            Equalizador(tx + 6 * s, ey, 13 * s, ca);
+            Pontinhos(meio - 6 * s, ey, ca);
+
+            float esq = r.X + p, larg = meio - 6 * s - esq;
+            barraHit = RectangleF.Empty;
+            if (midia.TemTempo) BarraTempo(esq, larg, r.Y + p + lado + 14 * s, ca);
+            Controles(Px(esq + larg / 2), Px(r.Bottom - p - 13 * s), 35 * s, 15 * s, 18 * s, 12 * s, 15 * s, ca);
+
+            using (var pen = new Pen(A(Color.FromArgb(28, 255, 255, 255), ca), Math.Max(1, s)))
+                g.DrawLine(pen, meio + 8 * s, r.Y + p + 2 * s, meio + 8 * s, r.Bottom - p - 2 * s);
+            Calendario(new RectangleF(meio + 20 * s, r.Y + p - 2 * s, r.Right - p - 16 * s - (meio + 20 * s), r.Height - 2 * p + 4 * s), ca);
+        }
+
+        // barra de tempo da música (clique ou arraste para ir a outro ponto), com os tempos embaixo
+        void BarraTempo(float x, float largura, float y, double ca)
+        {
+            barraHit = RectangleF.Empty;
+            if (!midia.TemTempo) return;
+            var dur = midia.Duracao; var pos = midia.PosicaoAgora();
+            float fr = dur.TotalSeconds > 0 ? (float)(pos.TotalSeconds / dur.TotalSeconds) : 0;
+            if (arrastandoBarra) { fr = barraFr; pos = TimeSpan.FromSeconds(dur.TotalSeconds * fr); }
+            // a barra engrossa com o mouse em cima
+            bool grossa = midia.PodeBuscar && (sobreBarra || arrastandoBarra);
+            float alt = Px((grossa ? 7 : 4) * s), cyb = y + 2 * s;
+            var barra = new RectangleF(Px(x), Px(cyb - alt / 2), Px(largura), alt);
+            barraR = barra;
+            if (midia.PodeBuscar) barraHit = new RectangleF(barra.X - 4 * s, cyb - 9 * s, barra.Width + 8 * s, 18 * s);
+            using (var b = new SolidBrush(A(Color.FromArgb(50, 255, 255, 255), ca)))
+            using (var pa = Pilula(barra, alt / 2, false)) g.FillPath(b, pa);
+            if (fr > 0)
+                using (var b = new SolidBrush(A(Color.FromArgb(235, 255, 255, 255), ca)))
+                using (var pa = Pilula(new RectangleF(barra.X, barra.Y, Math.Max(alt, barra.Width * fr), barra.Height), alt / 2, false)) g.FillPath(b, pa);
+            Color ct = grossa ? Cinza : CinzaEsc;
+            Texto(Tempo(pos), fMini, A(ct, ca), new RectangleF(barra.X, y + 7 * s, 80 * s, 17 * s), sfE);
+            Texto("-" + Tempo(dur - pos), fMini, A(ct, ca), new RectangleF(barra.Right - 80 * s, y + 7 * s, 80 * s, 17 * s), sfD);
+        }
+
+        // voltar N s, anterior, play/pausa, próxima, avançar N s; passo = distância entre os botões
+        void Controles(float cx, float cy, float passo, float br, float tPulo, float tAnt, float tPlay, double ca)
+        {
             if (midia.TemTempo && midia.PodeBuscar)
             {
                 int sv = cfg.PularVolta, sf = cfg.PularFrente;
-                Botao(new RectangleF(cx - 128 * s - br, cy - br, br * 2, br * 2), () => midia.Pular(-sv), true,
-                    c => IconePulo(cx - 128 * s, cy, 21 * s, c, sv, true), ca);
-                Botao(new RectangleF(cx + 128 * s - br, cy - br, br * 2, br * 2), () => midia.Pular(sf), true,
-                    c => IconePulo(cx + 128 * s, cy, 21 * s, c, sf, false), ca);
+                float d = passo * 2;
+                Botao(new RectangleF(cx - d - br, cy - br, br * 2, br * 2), () => midia.Pular(-sv), true,
+                    c => IconePulo(cx - d, cy, tPulo, c, sv, true), ca);
+                Botao(new RectangleF(cx + d - br, cy - br, br * 2, br * 2), () => midia.Pular(sf), true,
+                    c => IconePulo(cx + d, cy, tPulo, c, sf, false), ca);
             }
-            Botao(new RectangleF(cx - 64 * s - br, cy - br, br * 2, br * 2), midia.Anterior, midia.PodeAnt, c => Pular(cx - 64 * s, cy, 16 * s, c, true), ca);
-            Botao(new RectangleF(cx - br, cy - br, br * 2, br * 2), midia.PlayPause, true, c => { if (midia.Tocando) Pausa(cx, cy, 20 * s, c); else Play(cx, cy, 20 * s, c); }, ca);
-            Botao(new RectangleF(cx + 64 * s - br, cy - br, br * 2, br * 2), midia.Proxima, midia.PodeProx, c => Pular(cx + 64 * s, cy, 16 * s, c, false), ca);
+            Botao(new RectangleF(cx - passo - br, cy - br, br * 2, br * 2), midia.Anterior, midia.PodeAnt, c => Pular(cx - passo, cy, tAnt, c, true), ca);
+            Botao(new RectangleF(cx - br, cy - br, br * 2, br * 2), midia.PlayPause, true, c => { if (midia.Tocando) Pausa(cx, cy, tPlay, c); else Play(cx, cy, tPlay, c); }, ca);
+            Botao(new RectangleF(cx + passo - br, cy - br, br * 2, br * 2), midia.Proxima, midia.PodeProx, c => Pular(cx + passo, cy, tAnt, c, false), ca);
+        }
+
+        // calendário do mês, com o dia de hoje marcado. Só desenho: nada fica guardado nem é lido de fora.
+        void Calendario(RectangleF a, double ca)
+        {
+            var hoje = DateTime.Today;
+            var cult = CultureInfo.GetCultureInfo(L.Pt ? "pt-BR" : "en-US");
+            string mes = hoje.ToString(L.Pt ? "MMMM 'de' yyyy" : "MMMM yyyy", cult);
+            mes = char.ToUpper(mes[0]) + mes.Substring(1);
+            Texto(mes, fAnel, A(Color.White, ca), new RectangleF(a.X, a.Y, a.Width, 18 * s), sfE);
+            string[] dias = L.Pt ? new[] { "D", "S", "T", "Q", "Q", "S", "S" } : new[] { "S", "M", "T", "W", "T", "F", "S" };
+            float cw = a.Width / 7, y = a.Y + 23 * s;
+            for (int i = 0; i < 7; i++)
+                Texto(dias[i], fCard, A(CinzaEsc, ca), new RectangleF(a.X + i * cw, y, cw, 14 * s), sfC);
+            y += 16 * s;
+            int col = (int)new DateTime(hoje.Year, hoje.Month, 1).DayOfWeek, n = DateTime.DaysInMonth(hoje.Year, hoje.Month);
+            int linhas = (col + n + 6) / 7;
+            float lh = Math.Min(17 * s, (a.Bottom - y) / linhas);
+            for (int d = 1; d <= n; d++)
+            {
+                int k = col + d - 1;
+                var cel = new RectangleF(a.X + (k % 7) * cw, y + (k / 7) * lh, cw, lh);
+                Color c = d < hoje.Day ? CinzaEsc : Cinza;
+                if (d == hoje.Day)
+                {
+                    float rr = Math.Min(cw, lh) / 2 + 0.5f * s;
+                    using (var b = new SolidBrush(A(Color.White, ca)))
+                        g.FillEllipse(b, cel.X + cel.Width / 2 - rr, cel.Y + cel.Height / 2 - rr, rr * 2, rr * 2);
+                    c = Color.Black;
+                }
+                Texto(d.ToString(CultureInfo.InvariantCulture), fCard, A(c, ca), cel, sfC);
+            }
         }
 
         void AbertaRelogio(RectangleF r, double ca)
