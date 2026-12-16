@@ -38,6 +38,7 @@ To open the island, rest the mouse on the **top edge of the screen**, over the i
 | **Copiados** (Clipboard) | your last copied texts and images, and your screenshots. Click an item to copy it again, or drag it into any app. Also has a **Record screen** button. |
 | **Sistema** (System) | CPU, RAM, GPU usage and GPU temperature for any GPU brand, plus battery levels for Bluetooth devices and some USB receivers (off by default) |
 | **Timer** | timer and stopwatch. While running, the time shows in the closed island. |
+| **Terminal** | a tiny PowerShell prompt. Click it and type a command, then press Enter. `cd` carries over between commands, ↑/↓ browse the history, Ctrl+C stops a command, Esc closes. The button in the corner opens the folder in Windows Terminal. |
 
 **Screen recording** opens the Windows 11 Snipping Tool recorder (Win+Shift+R), where you pick an area or the whole screen. When the video is saved, it appears in Copiados, ready to drag. On Windows 10, the island uses the Xbox Game Bar (Win+Alt+R) instead, which records the window in front, and it tells you so when you turn the option on.
 
@@ -45,6 +46,7 @@ To open the island, rest the mouse on the **top edge of the screen**, over the i
 
 - **Idle:** about 5 MB of RAM and no CPU use. Frames are only drawn while something moves, in sync with the monitor's refresh rate.
 - **Events, not polling:** media, microphone, notifications and clipboard updates all come from Windows events. The island does not check them in a loop.
+- **Terminal:** each command runs in its own `powershell.exe`, which exits when the command ends. No shell keeps running in the background.
 - **Only while open:** the System section reads its counters only while it is open. They are closed again 5 s after you leave the section.
 - **Recording:** the island never records anything itself. It only starts the Windows recorder.
 - **Privacy:** copied items stay in memory and are cleared on exit. Items that password managers mark as private are skipped.
@@ -79,6 +81,8 @@ The build uses the C# compiler that already ships with Windows (`csc.exe` from .
 | `src/Gravador.cs` | opens the Windows recorder and makes video thumbnails |
 | `src/Sistema.cs` | CPU/RAM, GPU through Windows performance counters and `D3DKMTQueryAdapterInfo`, device batteries |
 | `src/Crono.cs` | timer and stopwatch |
+| `src/Terminal.cs` | runs each Terminal command in a short-lived PowerShell |
+| `src/Atualizador.cs` | checks GitHub for a newer release and installs it |
 | `src/Faixa.cs` | optional reserved strip at the top of the screen (an app bar, like the taskbar) |
 | `src/Util.cs`, `src/Nativo.cs` | helpers, settings, Win32 interop |
 
