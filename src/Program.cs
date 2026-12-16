@@ -3,6 +3,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -117,6 +119,7 @@ namespace IlhaDinamica
 
                 Config.MarcarInicio(ExeInstalado, true);
                 if (!jaTem) Config.PadraoPrimeiraVez();
+                Atalho.Criar(ExeInstalado, NomeBonito);   // para achar a ilha no Menu Iniciar depois de clicar em Sair
 
                 using (var k = Registry.CurrentUser.CreateSubKey(ChaveDesinstalar))
                 {
@@ -147,6 +150,7 @@ namespace IlhaDinamica
                 return;
             FecharAberta();
             Config.MarcarInicio(ExeInstalado, false);
+            Atalho.Remover(NomeBonito);
             try { Registry.CurrentUser.DeleteSubKeyTree(ChaveDesinstalar, false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\IlhaDinamica", false); } catch { }
             // a pasta é apagada um instante depois que este processo fecha
@@ -157,6 +161,62 @@ namespace IlhaDinamica
             }
             catch { }
             if (!silencioso) MessageBox.Show(L.T("A Ilha Dinâmica foi removida.", "Ilha Dinâmica was removed."), NomeBonito, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    // Atalho no Menu Iniciar (pasta Programas do usuário), pelo próprio ShellLink do Windows
+    static class Atalho
+    {
+        [ComImport, Guid("00021401-0000-0000-C000-000000000046")] class ShellLink { }
+
+        [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+        interface IShellLinkW
+        {
+            void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder arquivo, int tam, IntPtr dados, int flags);
+            void GetIDList(out IntPtr pidl);
+            void SetIDList(IntPtr pidl);
+            void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder nome, int tam);
+            void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string nome);
+            void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pasta, int tam);
+            void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pasta);
+            void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int tam);
+            void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+            void GetHotkey(out short tecla);
+            void SetHotkey(short tecla);
+            void GetShowCmd(out int mostrar);
+            void SetShowCmd(int mostrar);
+            void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder icone, int tam, out int indice);
+            void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string icone, int indice);
+            void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string relativo, int reservado);
+            void Resolve(IntPtr janela, int flags);
+            void SetPath([MarshalAs(UnmanagedType.LPWStr)] string arquivo);
+        }
+
+        public static string Caminho(string nome)
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), nome + ".lnk");
+        }
+
+        public static void Criar(string exe, string nome)
+        {
+            object o = null;
+            try
+            {
+                o = new ShellLink();
+                var l = (IShellLinkW)o;
+                l.SetPath(exe);
+                l.SetWorkingDirectory(Path.GetDirectoryName(exe));
+                l.SetIconLocation(exe, 0);
+                l.SetDescription(L.T("Abre a Ilha Dinâmica no topo da tela", "Opens Ilha Dinâmica at the top of the screen"));
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)o).Save(Caminho(nome), true);
+            }
+            catch { }
+            finally { if (o != null) Marshal.ReleaseComObject(o); }
+        }
+
+        public static void Remover(string nome)
+        {
+            try { File.Delete(Caminho(nome)); } catch { }
         }
     }
 }
