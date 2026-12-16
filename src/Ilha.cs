@@ -549,9 +549,9 @@ namespace IlhaDinamica
             N.Enxugar();
         }
 
-        // ilha compacta tocando: capa redonda + nome da música + equalizador. Largura fixa, para
-        // a ilha não crescer nem encolher quando troca a música (título comprido termina em "…").
-        double LarguraCompacta() { return 250; }
+        // ilha fechada tocando: só a capa redonda e o equalizador, do mesmo tamanho do timer andando.
+        // O nome da música fica para a ilha aberta.
+        double LarguraCompacta() { return 150; }
 
         void TamanhoAberta(out double w, out double h)
         {
@@ -1300,31 +1300,14 @@ namespace IlhaDinamica
 
         void Compacta(RectangleF r, double ca)
         {
-            // música nova: o tamanho quase não muda; o nome antigo sai para a esquerda e o novo entra pela direita
-            double dt = Agora - trocaEm;
-            // o antigo some por inteiro antes do novo aparecer: nunca ficam dois textos juntos
-            double sai = Math.Max(0, Math.Min(1, dt / 0.16)), entra = Math.Max(0, Math.Min(1, (dt - 0.16) / 0.32));
-            sai = sai * sai; entra = 1 - (1 - entra) * (1 - entra) * (1 - entra);
-            double capaA = Math.Max(0, Math.Min(1, dt / 0.35));
+            // música nova: a capa nova aparece por cima da antiga (o tamanho não muda)
+            double capaA = Math.Max(0, Math.Min(1, (Agora - trocaEm) / 0.35));
             // capa redonda e concêntrica com a ponta da ilha (mesma folga em cima, embaixo e do lado)
             float ins = 5 * s, a = Px(r.Height - 2 * ins);
             Capa(r.X + ins, r.Y + (r.Height - a) / 2, a, a / 2, ca * (0.35 + 0.65 * capaA));
             float ex = r.Right - r.Height / 2 - 1 * s;
             Equalizador(ex, r.Y + r.Height / 2, 14 * s, ca);
-            float px = Pontinhos(ex - 17 * s, r.Y + r.Height / 2, ca);
-            float tx = r.X + ins + a + 9 * s;
-            var area = new RectangleF(tx, r.Y, Math.Max(1, px - tx - 2 * s), r.Height);
-            var clipAntes = g.Clip;
-            g.SetClip(area, CombineMode.Intersect);
-            if (sai < 1 && tituloAnterior.Length > 0 && tituloAnterior != midia.Titulo)
-            {
-                float d = Px((float)(-14 * s * sai));
-                Texto(tituloAnterior, fAnel, A(Color.White, ca * (1 - sai)), new RectangleF(area.X + d, area.Y, area.Width, area.Height), sfE);
-            }
-            float dn = Px((float)(14 * s * (1 - entra)));
-            Texto(midia.Titulo, fAnel, A(Color.White, ca * entra), new RectangleF(area.X + dn, area.Y, area.Width, area.Height), sfE);
-            g.Clip = clipAntes;
-            clipAntes.Dispose();
+            Pontinhos(ex - 17 * s, r.Y + r.Height / 2, ca);
         }
 
         // timer ou cronômetro andando com a ilha fechada
