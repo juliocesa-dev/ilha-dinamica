@@ -115,6 +115,7 @@ namespace IlhaDinamica
         double ultimo;
 
         Bitmap capaFonte; readonly Dictionary<int, Bitmap> capaCache = new Dictionary<int, Bitmap>();
+        Bitmap capaFundo;   // capa recortada e escurecida no tamanho da ilha aberta (só no jeito "capa de fundo")
 
         static readonly Color Laranja = Color.FromArgb(255, 159, 10), Verde = Color.FromArgb(48, 209, 88),
             Cinza = Color.FromArgb(160, 160, 166), CinzaEsc = Color.FromArgb(112, 112, 118), Vermelho = Color.FromArgb(255, 69, 58);
@@ -228,9 +229,12 @@ namespace IlhaDinamica
             trocaEm = -100; foto("19b_titulo_com_quebras"); aberta = true; foto("19c_aberta_titulo_com_quebras"); aberta = false;
             trocaEm = -100;
             aberta = true; sobreBarra = true; foto("20_aberta_barra_grossa"); sobreBarra = false;
-            cfg.PlayerDividido = true; foto("20b_player_dividido"); cfg.PlayerDividido = false;
+            int playerAntes = cfg.PlayerAberto;
+            cfg.PlayerAberto = 1; foto("20b_player_dividido"); cfg.PlayerAberto = 2; foto("20d_capa_fundo_quebras"); cfg.PlayerAberto = playerAntes;
             midia.Simular("Blinding Lights", "The Weeknd", "Spotify", capa, Color.FromArgb(255, 110, 160), true, 200, 71);
-            cfg.PlayerDividido = true; foto("20c_player_dividido"); cfg.PlayerDividido = false;
+            cfg.PlayerAberto = 1; foto("20c_player_dividido");
+            cfg.PlayerAberto = 2; foto("20e_capa_fundo"); conteudo = 0.5; foto("20f_capa_fundo_abrindo"); conteudo = 1;
+            cfg.PlayerAberto = 0; foto("20g_player_inteiro"); cfg.PlayerAberto = playerAntes;
             pagina = PTerm; aberta = true; foto("21_terminal_vazio");
             term.Simular(@"C:\Users\User\IlhaDinamica", "> git status", "On branch main", "Your branch is up to date with 'origin/main'.", "",
                 "nothing to commit, working tree clean", "> Get-Item nada",
@@ -572,7 +576,7 @@ namespace IlhaDinamica
             }
             if (pagina == PTimer) { w = 400; h = crono.ModoTimer ? 142 : 104; return; }
             if (pagina == PTerm) { w = 400; h = 200; return; }
-            if (midia.Tem) { w = 400; h = midia.TemTempo || cfg.PlayerDividido ? 166 : 136; return; }
+            if (midia.Tem) { w = 400; h = midia.TemTempo || cfg.PlayerAberto == 1 ? 166 : 136; return; }
             int linhas = (priv.Mic.Count > 0 ? 1 : 0) + (priv.Cam.Count > 0 ? 1 : 0) + (notif > 0 ? 1 : 0);
             w = 320; h = 100 + linhas * 26;
         }
@@ -986,11 +990,14 @@ namespace IlhaDinamica
             secoes.DropDownItems.Add(grv);
             var pulo = new ToolStripMenuItem(L.T("Player", "Player"));
             pulo.DropDownItems.Add(new ToolStripMenuItem(L.T("Aberto", "Open")) { Enabled = false });
-            var inteiro = new ToolStripMenuItem(L.T("   Inteiro", "   Full")) { Checked = !cfg.PlayerDividido };
-            var metade = new ToolStripMenuItem(L.T("   Metade, com calendário", "   Half, with a calendar")) { Checked = cfg.PlayerDividido };
-            inteiro.Click += (a, b) => { cfg.PlayerDividido = false; cfg.Salvar(); AtualizarAlvo(); };
-            metade.Click += (a, b) => { cfg.PlayerDividido = true; cfg.Salvar(); AtualizarAlvo(); };
-            pulo.DropDownItems.Add(inteiro); pulo.DropDownItems.Add(metade);
+            string[] jeitos = { L.T("   Inteiro", "   Full"), L.T("   Metade, com calendário", "   Half, with a calendar"), L.T("   Capa de fundo", "   Cover as background") };
+            for (int j = 0; j < jeitos.Length; j++)
+            {
+                int v = j;
+                var it = new ToolStripMenuItem(jeitos[j]) { Checked = cfg.PlayerAberto == v };
+                it.Click += (a, b) => { cfg.PlayerAberto = v; cfg.Salvar(); AtualizarAlvo(); };
+                pulo.DropDownItems.Add(it);
+            }
             pulo.DropDownItems.Add(new ToolStripSeparator());
             Action<string, Func<int>, Action<int>> grupo = (nome, ler, gravar) =>
             {
@@ -1334,6 +1341,7 @@ namespace IlhaDinamica
         {
             foreach (var b in capaCache.Values) b.Dispose();
             capaCache.Clear();
+            if (capaFundo != null) { capaFundo.Dispose(); capaFundo = null; }
             capaFonte = null;
         }
 
@@ -1411,7 +1419,7 @@ namespace IlhaDinamica
                 case PSis: DesenharSistema(r, ca); break;
                 case PTimer: DesenharTimer(r, ca); break;
                 case PTerm: DesenharTerminal(r, ca); break;
-                default: if (!midia.Tem) AbertaRelogio(r, ca); else if (cfg.PlayerDividido) AbertaMidiaDividida(r, ca); else AbertaMidia(r, ca); break;
+                default: if (!midia.Tem) AbertaRelogio(r, ca); else if (cfg.PlayerAberto == 1) AbertaMidiaDividida(r, ca); else if (cfg.PlayerAberto == 2 && midia.Capa != null) AbertaMidiaFundo(r, ca); else AbertaMidia(r, ca); break;
             }
             g.Restore(st);
 
@@ -2064,6 +2072,68 @@ namespace IlhaDinamica
 
             BarraTempo(r.X + p, r.Width - 2 * p - 10 * s, r.Y + p + lado + 15 * s, ca);
             Controles(Px(r.X + r.Width / 2 - 5 * s), Px(r.Bottom - p - 15 * s), 64 * s, 20 * s, 21 * s, 16 * s, 20 * s, ca);
+        }
+
+        // player com a capa de fundo: a capa cobre a ilha inteira, escurecida para o texto e os botões aparecerem;
+        // o resto fica no mesmo lugar do player inteiro, só que sem a capa pequena
+        void AbertaMidiaFundo(RectangleF r, double ca)
+        {
+            double aw, ah; TamanhoAberta(out aw, out ah);
+            int W = (int)Math.Round(aw * s), H = (int)Math.Round(ah * s);
+            if (!ReferenceEquals(capaFonte, midia.Capa)) { LimparCapas(); capaFonte = midia.Capa; }
+            if (capaFundo == null || capaFundo.Width != W || capaFundo.Height != H)
+            {
+                if (capaFundo != null) capaFundo.Dispose();
+                capaFundo = FundoDaCapa(midia.Capa, W, H);
+            }
+            // tamanho fixo, preso no topo e no meio: enquanto a ilha abre, a capa vai sendo revelada, sem esticar
+            var dst = new Rectangle((int)Math.Round(r.X + r.Width / 2 - W / 2f), (int)Math.Round(r.Y), W, H);
+            var iq = g.InterpolationMode;
+            g.InterpolationMode = InterpolationMode.NearestNeighbor;
+            using (var ia = new ImageAttributes())
+            {
+                ia.SetColorMatrix(new ColorMatrix { Matrix33 = (float)Math.Min(1, ca * 1.4) });
+                g.DrawImage(capaFundo, dst, 0, 0, W, H, GraphicsUnit.Pixel, ia);
+            }
+            g.InterpolationMode = iq;
+
+            float p = 18 * s, tw = r.Width - 2 * p - 34 * s;
+            Texto(midia.Titulo, fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + p, tw, 21 * s), sfE);
+            Texto(midia.Artista, fSub, A(Color.FromArgb(215, 215, 220), ca), new RectangleF(r.X + p, r.Y + p + 20 * s, tw, 19 * s), sfE);
+            Texto(midia.App, fMini, A(Color.FromArgb(160, 160, 168), ca), new RectangleF(r.X + p, r.Y + p + 39 * s, tw, 17 * s), sfE);
+            Equalizador(r.Right - 16 * s - 10 * s, r.Y + 16 * s + 11 * s, 15 * s, ca);
+            Pontinhos(r.Right - 16 * s - 28 * s, r.Y + 16 * s + 11 * s, ca);
+            float pb = 16 * s;
+            BarraTempo(r.X + pb, r.Width - 2 * pb - 10 * s, r.Y + pb + 60 * s + 15 * s, ca);
+            Controles(Px(r.X + r.Width / 2 - 5 * s), Px(r.Bottom - pb - 15 * s), 64 * s, 20 * s, 21 * s, 16 * s, 20 * s, ca);
+        }
+
+        // recorta o meio da capa no formato da ilha e escurece: mais em cima (título) e embaixo (botões)
+        static Bitmap FundoDaCapa(Bitmap capa, int W, int H)
+        {
+            var bmp = new Bitmap(W, H, PixelFormat.Format32bppPArgb);
+            using (var gg = Graphics.FromImage(bmp))
+            {
+                gg.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                gg.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                float esc = Math.Max((float)W / capa.Width, (float)H / capa.Height);
+                float sw = W / esc, sh = H / esc;
+                using (var ia = new ImageAttributes())
+                {
+                    ia.SetWrapMode(WrapMode.TileFlipXY);
+                    gg.DrawImage(capa, new Rectangle(0, 0, W, H), (capa.Width - sw) / 2, (capa.Height - sh) * 0.4f, sw, sh, GraphicsUnit.Pixel, ia);
+                }
+                using (var lg = new LinearGradientBrush(new Rectangle(0, 0, W, H), Color.Black, Color.Black, 90f))
+                {
+                    lg.InterpolationColors = new ColorBlend
+                    {
+                        Colors = new[] { Color.FromArgb(150, 0, 0, 0), Color.FromArgb(95, 0, 0, 0), Color.FromArgb(130, 0, 0, 0), Color.FromArgb(215, 0, 0, 0) },
+                        Positions = new[] { 0f, 0.38f, 0.6f, 1f }
+                    };
+                    gg.FillRectangle(lg, 0, 0, W, H);
+                }
+            }
+            return bmp;
         }
 
         // player pela metade: capa maior e nome do lado, barra e botões menores embaixo; à direita, o calendário do mês
