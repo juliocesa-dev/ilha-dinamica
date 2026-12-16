@@ -2,7 +2,7 @@
 
 A Dynamic Island for Windows: a small black pill at the top of the screen that shows what your PC is doing. It is light, needs no runtime, and starts with Windows.
 
-> The app's interface is in Brazilian Portuguese.
+> The island speaks Portuguese when Windows is in Portuguese, and English in any other language.
 
 ## Install
 
@@ -18,11 +18,11 @@ The exe installs itself after you confirm. You don't need admin rights or a .NET
 
 The exe is not signed. If Windows SmartScreen warns you, click **More info → Run anyway**.
 
-**Update:** right-click the open island → **Procurar atualização**. If there is a newer release, the island downloads it, installs it and restarts on its own. It never checks in the background.
+**Update:** right-click the open island → **Check for updates**. If there is a newer release, the island downloads it, installs it and restarts on its own. It never checks in the background.
 
 ## What it does
 
-- **Media:** shows what is playing in Spotify, YouTube or Spotify in the browser, or any app in the Windows media controls. Open, it has the cover, the title, a seek bar and play/pause, previous/next and skip back/forward buttons (10 s and 30 s by default; right-click the open island → **Botões de pular do player** to pick 5 to 60 s). When the song changes, the title slides in place and the island does not grow.
+- **Media:** shows what is playing in Spotify, YouTube or Spotify in the browser, or any app in the Windows media controls. Open, it has the cover, the title, a seek bar and play/pause, previous/next and skip back/forward buttons (10 s and 30 s by default; right-click the open island → **Player skip buttons** to pick 5 to 60 s). When the song changes, the title slides in place and the island does not grow.
 - **Microphone and camera:** an orange dot (mic) or green dot (camera) appears while an app uses them, with a short notice naming the app.
 - **Notifications:** the island bumps and keeps a white dot until you look.
 - **Games and fullscreen:** the island slides up and hides, then slides back down when you leave.
@@ -30,17 +30,17 @@ The exe is not signed. If Windows SmartScreen warns you, click **More info → R
 
 ### Sections
 
-To open the island, rest the mouse on the **top edge of the screen**, over the island. Scroll the mouse wheel to switch sections. The wheel wraps around from the last section to the first. To turn sections on or off, right-click the open island and choose **Seções**.
+To open the island, rest the mouse on the **top edge of the screen**, over the island. Scroll the mouse wheel to switch sections. The wheel wraps around from the last section to the first. To turn sections on or off, right-click the open island and choose **Sections**.
 
 | Section | What it shows |
 |---|---|
-| **Agora** (Now) | the media player, or a clock with mic/camera use and new notifications |
-| **Copiados** (Clipboard) | your last copied texts and images, and your screenshots. Click an item to copy it again, or drag it into any app. Also has a **Record screen** button. |
-| **Sistema** (System) | CPU, RAM, GPU usage and GPU temperature for any GPU brand, plus battery levels for Bluetooth devices and some USB receivers (off by default) |
+| **Now** | the media player, or a clock with mic/camera use and new notifications |
+| **Clipboard** | your last copied texts and images, and your screenshots. Click an item to copy it again, or drag it into any app. Also has a **Record screen** button. |
+| **System** | CPU, RAM, GPU usage and GPU temperature for any GPU brand, plus battery levels for Bluetooth devices and some USB receivers (off by default) |
 | **Timer** | timer and stopwatch. While running, the time shows in the closed island. |
 | **Terminal** | a tiny PowerShell prompt. Click it and type a command, then press Enter. `cd` carries over between commands, ↑/↓ browse the history, Ctrl+C stops a command, Esc closes. Select output or typed text with the mouse (double-click a word, triple-click a line) and copy it with Ctrl+C or a right-click. The button in the corner continues in Windows Terminal: same folder, the island's output on top and your commands in the PowerShell history. |
 
-**Screen recording** opens the Windows 11 Snipping Tool recorder (Win+Shift+R), where you pick an area or the whole screen. When the video is saved, it appears in Copiados, ready to drag. On Windows 10, the island uses the Xbox Game Bar (Win+Alt+R) instead, which records the window in front, and it tells you so when you turn the option on.
+**Screen recording** opens the Windows 11 Snipping Tool recorder (Win+Shift+R), where you pick an area or the whole screen. When the video is saved, it appears in Clipboard, ready to drag. On Windows 10, the island uses the Xbox Game Bar (Win+Alt+R) instead, which records the window in front, and it tells you so when you turn the option on.
 
 ## Light by design
 
