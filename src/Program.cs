@@ -115,8 +115,7 @@ namespace IlhaDinamica
                     catch (IOException) { if (i >= 10) throw; Thread.Sleep(300); }
                 }
 
-                using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
-                    k.SetValue(Nome, "\"" + ExeInstalado + "\" --inicio");
+                Config.MarcarInicio(ExeInstalado, true);
 
                 using (var k = Registry.CurrentUser.CreateSubKey(ChaveDesinstalar))
                 {
@@ -146,7 +145,7 @@ namespace IlhaDinamica
                 MessageBox.Show("Desinstalar a Ilha Dinâmica?", NomeBonito, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
                 return;
             FecharAberta();
-            try { using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) if (k != null) k.DeleteValue(Nome, false); } catch { }
+            Config.MarcarInicio(ExeInstalado, false);
             try { Registry.CurrentUser.DeleteSubKeyTree(ChaveDesinstalar, false); } catch { }
             try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\IlhaDinamica", false); } catch { }
             // a pasta é apagada um instante depois que este processo fecha

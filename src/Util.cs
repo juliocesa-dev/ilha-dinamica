@@ -157,25 +157,51 @@ namespace IlhaDinamica
             catch { }
         }
 
+        // "Aplicativos de inicialização" (Gerenciador de Tarefas / Configurações). O primeiro byte
+        // diz o estado: par = ativado, ímpar = desativado. No Windows 11 26H2 uma entrada do Run sem
+        // marca aqui não é aberta no boot, por isso a ilha se marca como ativada ao ligar a opção.
+        const string Aprovados = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+
+        static bool DesativadoNoGerenciador()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(Aprovados))
+                {
+                    var v = k == null ? null : k.GetValue(Program.Nome) as byte[];
+                    return v != null && v.Length > 0 && (v[0] & 1) == 1;
+                }
+            }
+            catch { return false; }
+        }
+
+        public static void MarcarInicio(string exe, bool ligar)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(Run))
+                {
+                    if (ligar) k.SetValue(Program.Nome, "\"" + exe + "\" --inicio");
+                    else k.DeleteValue(Program.Nome, false);
+                }
+                using (var k = Registry.CurrentUser.CreateSubKey(Aprovados))
+                {
+                    if (ligar) k.SetValue(Program.Nome, new byte[] { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary);
+                    else k.DeleteValue(Program.Nome, false);
+                }
+            }
+            catch { }
+        }
+
         public static bool IniciaComWindows
         {
             get
             {
-                try { using (var k = Registry.CurrentUser.OpenSubKey(Run)) return k != null && k.GetValue(Program.Nome) != null; }
+                try { using (var k = Registry.CurrentUser.OpenSubKey(Run)) if (k == null || k.GetValue(Program.Nome) == null) return false; }
                 catch { return false; }
+                return !DesativadoNoGerenciador();
             }
-            set
-            {
-                try
-                {
-                    using (var k = Registry.CurrentUser.CreateSubKey(Run))
-                    {
-                        if (value) k.SetValue(Program.Nome, "\"" + Application.ExecutablePath + "\" --inicio");
-                        else k.DeleteValue(Program.Nome, false);
-                    }
-                }
-                catch { }
-            }
+            set { MarcarInicio(Application.ExecutablePath, value); }
         }
     }
 
