@@ -10,8 +10,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Ilha Dinâmica")]
 [assembly: AssemblyProduct("Ilha Dinâmica")]
 [assembly: AssemblyDescription("Dynamic Island para Windows")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace IlhaDinamica
 {
@@ -24,7 +24,7 @@ namespace IlhaDinamica
     {
         public const string Nome = "IlhaDinamica";
         public const string NomeBonito = "Ilha Dinâmica";
-        public const string Versao = "1.1.0";
+        public const string Versao = "1.2.0";
         const string Mutex_ = @"Local\IlhaDinamica.Instancia";
         const string EvSair = @"Local\IlhaDinamica.Sair";
         const string EvMostrar = @"Local\IlhaDinamica.Mostrar";
