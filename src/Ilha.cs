@@ -36,7 +36,16 @@ namespace IlhaDinamica
         // seções da ilha aberta, trocadas com a rodinha do mouse:
         // agora (mídia ou relógio), copiados e prints, sistema e baterias, timer. Cada uma (menos
         // a primeira) pode ser desligada no menu "Seções"; desligada, não gasta nada.
-        const int PAgora = 0, PCop = 1, PSis = 2, PTimer = 3;
+        const int PAgora = 0, PCop = 1, PSis = 2, PTimer = 3, PTerm = 4;
+
+        // seção Terminal (Terminal.cs): a ilha só pega o teclado depois de um clique nessa seção
+        readonly Terminal term = new Terminal();
+        string termEntrada = "";
+        int termCursor, termHist = -1, termRolagem, termAvisoPendente;
+        bool termFocado;
+        IntPtr termAntes;   // janela que estava na frente, para devolver o foco ao sair
+        Font fMono; float monoW;
+        readonly StringFormat sfMono = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces, LineAlignment = StringAlignment.Center };
         int pagina, dirPag;
         readonly Crono crono = new Crono();
         readonly System.Windows.Forms.Timer tCrono = new System.Windows.Forms.Timer { Interval = 250 };
@@ -139,7 +148,7 @@ namespace IlhaDinamica
         {
             if (m.Msg == Copiados.WM_CLIPBOARDUPDATE) { copiados.Avisado(); return; }
             if (m.Msg == WM_QUADRO) { Interlocked.Exchange(ref pendente, 0); Quadro(); return; }
-            if (m.Msg == 0x0021) { m.Result = (IntPtr)3; return; }   // WM_MOUSEACTIVATE -> não ativar
+            if (m.Msg == 0x0021) { m.Result = (IntPtr)(aberta && pagina == PTerm ? 1 : 3); return; }   // WM_MOUSEACTIVATE: só ativa no terminal
             base.WndProc(ref m);
         }
 
@@ -207,6 +216,12 @@ namespace IlhaDinamica
             trocaEm = -100;
             aberta = true; sobreBarra = true; foto("20_aberta_barra_grossa"); sobreBarra = false;
             midia.Simular("Blinding Lights", "The Weeknd", "Spotify", capa, Color.FromArgb(255, 110, 160), true, 200, 71);
+            pagina = PTerm; aberta = true; foto("21_terminal_vazio");
+            term.Simular(@"C:\Users\User\IlhaDinamica", "> git status", "On branch main", "Your branch is up to date with 'origin/main'.", "",
+                "nothing to commit, working tree clean", "> Get-Item nada",
+                "! Get-Item : Não é possível localizar o caminho 'C:\\Users\\User\\IlhaDinamica\\nada' porque ele não existe.");
+            termEntrada = "ping 1.1.1.1 -n 2"; termCursor = termEntrada.Length; termFocado = true; foto("22_terminal");
+            termFocado = false; termEntrada = ""; termCursor = 0; term.Limpar();
             pagina = 0;
 
             // leitura de verdade (CPU, RAM, GPU, baterias) e quanto os contadores de GPU pesam
@@ -239,6 +254,13 @@ namespace IlhaDinamica
             faixa = new Faixa();
             sis.Mudou += () => { if (aberta && pagina == PSis) AtualizarAlvo(); };
             copiados.Mudou += () => { if (aberta && pagina == PCop) AtualizarAlvo(); };
+            term.Mudou += () =>
+            {
+                // vem da thread do comando: junta várias linhas seguidas num redesenho só
+                if (Interlocked.Exchange(ref termAvisoPendente, 1) == 1) return;
+                try { BeginInvoke((Action)(() => { termAvisoPendente = 0; if (aberta && pagina == PTerm) Pedir(); })); }
+                catch { termAvisoPendente = 0; }
+            };
             if (cfg.SecCopiados) copiados.Iniciar(this);
             // teste: ILHA_TESTE_GRAVACAO=1 já começa esperando um vídeo novo em Vídeos, sem abrir o gravador
             if (cfg.SecCopiados && Environment.GetEnvironmentVariable("ILHA_TESTE_GRAVACAO") != null) { Capturavel(false); copiados.EsperarGravacao(); }
@@ -394,6 +416,12 @@ namespace IlhaDinamica
             fCard = new Font("Segoe UI", 11f * s, GraphicsUnit.Pixel);
             fIcoM = FonteIcone(19f * s);
             fPulo = new Font("Segoe UI Semibold", 10.5f * s, GraphicsUnit.Pixel);
+            bool cascadia = Array.Exists(FontFamily.Families, f => f.Name == "Cascadia Mono");
+            fMono = new Font(cascadia ? "Cascadia Mono" : "Consolas", 11.5f * s, GraphicsUnit.Pixel);
+            using (var bm = new Bitmap(1, 1))
+            using (var gg = Graphics.FromImage(bm))
+                monoW = gg.MeasureString(new string('M', 40), fMono, PointF.Empty, sfMono).Width / 40f;
+            term.Colunas = (int)((400 - 32 - 14) * s / monoW);
         }
 
         static Font FonteIcone(float px)
@@ -489,6 +517,7 @@ namespace IlhaDinamica
             if (cfg.SecCopiados) l.Add(PCop);
             if (cfg.SecUso || cfg.SecBaterias) l.Add(PSis);
             if (cfg.SecTimer) l.Add(PTimer);
+            if (cfg.SecTerminal) l.Add(PTerm);
             return l;
         }
 
@@ -501,6 +530,7 @@ namespace IlhaDinamica
             if (cfg.SecBaterias) sis.Preaquecer(); else sis.EsquecerBaterias();
             if (!cfg.SecUso) sis.TalvezLiberar(double.MaxValue);   // fecha os contadores de GPU na hora
             if (!cfg.SecTimer) { crono.TimerZerar(); crono.CronoZerar(); }
+            if (!cfg.SecTerminal) { term.Parar(); term.Limpar(); termEntrada = ""; termCursor = 0; }
             if (!Paginas().Contains(pagina)) { pagina = PAgora; dirPag = 0; }
             AtualizarAlvo();
             N.Enxugar();
@@ -519,6 +549,7 @@ namespace IlhaDinamica
                 return;
             }
             if (pagina == PTimer) { w = 400; h = crono.ModoTimer ? 142 : 104; return; }
+            if (pagina == PTerm) { w = 400; h = 200; return; }
             if (midia.Tem) { w = 400; h = midia.TemTempo ? 166 : 136; return; }
             int linhas = (priv.Mic.Count > 0 ? 1 : 0) + (priv.Cam.Count > 0 ? 1 : 0) + (notif > 0 ? 1 : 0);
             w = 320; h = 100 + linhas * 26;
@@ -589,7 +620,7 @@ namespace IlhaDinamica
             else
             {
                 r.Inflate(16 * s, 16 * s);
-                if (!r.Contains(p.X, p.Y) && !menuAberto && !arrastando && !arrastandoBarra)
+                if (!r.Contains(p.X, p.Y) && !menuAberto && !arrastando && !arrastandoBarra && !termFocado)
                 {
                     if (saindo < 0) saindo = t;
                     else if (t - saindo >= 0.25) Fechar();
@@ -634,6 +665,7 @@ namespace IlhaDinamica
 
         void Fechar()
         {
+            SoltarTeclado();
             Atividade();   // acabou de usar: fica normal mais uns segundos antes de clarear
             sis.TalvezLiberar(double.MaxValue);   // fecha os contadores de GPU e devolve a memória já ao fechar
             aberta = false; saindo = -1; pagina = 0; dirPag = 0; apertado = -1;
@@ -708,6 +740,7 @@ namespace IlhaDinamica
             if (!aberta || e.Button != MouseButtons.Left) return;
             if (barraHit.Contains(e.X, e.Y)) { arrastandoBarra = true; barraFr = FracaoBarra(e.X); Pedir(); return; }
             for (int i = 0; i < btnR.Count; i++) if (btnR[i].Contains(e.X, e.Y)) { apertado = i; apertadoEm = e.Location; break; }
+            if (pagina == PTerm && apertado < 0) FocarTerminal();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
@@ -730,6 +763,12 @@ namespace IlhaDinamica
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             if (!aberta) return;
+            if (pagina == PTerm && termFocado)   // digitando: a rodinha rola a saída (Esc solta o teclado)
+            {
+                termRolagem = Math.Max(0, termRolagem + (e.Delta > 0 ? 3 : -3));
+                Pedir();
+                return;
+            }
             double t = Agora;
             if (t - rodaUltima > 0.25) rodaAcum = 0;
             rodaUltima = t;
@@ -767,6 +806,7 @@ namespace IlhaDinamica
             opc("Uso do PC (CPU, RAM, GPU)", () => cfg.SecUso, v => cfg.SecUso = v);
             opc("Bateria dos dispositivos", () => cfg.SecBaterias, v => cfg.SecBaterias = v);
             opc("Timer e cronômetro", () => cfg.SecTimer, v => cfg.SecTimer = v);
+            opc("Terminal (PowerShell)", () => cfg.SecTerminal, v => cfg.SecTerminal = v);
             var grv = new ToolStripMenuItem("Botão de gravar tela (em Copiados)") { Checked = cfg.Gravar && tipoGravador != Gravador.Nenhum, Enabled = cfg.SecCopiados };
             grv.Click += (a, b) =>
             {
@@ -1203,6 +1243,7 @@ namespace IlhaDinamica
                 case PCop: DesenharCopiados(r, ca); break;
                 case PSis: DesenharSistema(r, ca); break;
                 case PTimer: DesenharTimer(r, ca); break;
+                case PTerm: DesenharTerminal(r, ca); break;
                 default: if (midia.Tem) AbertaMidia(r, ca); else AbertaRelogio(r, ca); break;
             }
             g.Restore(st);
@@ -1419,6 +1460,202 @@ namespace IlhaDinamica
             var rc = new RectangleF(cx - raio, cy - raio, raio * 2, raio * 2);
             using (var b = new SolidBrush(A(habilitado ? fundo : Color.FromArgb(30, 30, 33), ca))) g.FillEllipse(b, rc);
             Botao(rc, acao, habilitado, icone, ca);
+        }
+
+        // ---------- terminal ----------
+
+        void FocarTerminal()
+        {
+            if (termFocado) return;
+            var fg = N.GetForegroundWindow();
+            if (fg != hwnd) termAntes = fg;
+            N.SetForegroundWindow(hwnd);
+            Activate();
+            termFocado = true;
+            Pedir();
+        }
+
+        // devolve o teclado para a janela de antes (Esc, ilha fechando)
+        void SoltarTeclado()
+        {
+            if (!termFocado) return;
+            termFocado = false;
+            if (N.GetForegroundWindow() == hwnd && termAntes != IntPtr.Zero && N.IsWindow(termAntes)) N.SetForegroundWindow(termAntes);
+            termAntes = IntPtr.Zero;
+            Pedir();
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            if (termFocado) { termFocado = false; termAntes = IntPtr.Zero; Pedir(); }   // clicou em outra janela
+        }
+
+        protected override bool IsInputKey(Keys k) { return termFocado || base.IsInputKey(k); }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (!termFocado || !aberta || pagina != PTerm) return;
+            bool ctrl = e.Control, feito = true;
+            switch (e.KeyCode)
+            {
+                case Keys.Enter:
+                    if (term.Rodando) break;
+                    term.Executar(termEntrada);
+                    termEntrada = ""; termCursor = 0; termHist = -1; termRolagem = 0;
+                    break;
+                case Keys.Escape: SoltarTeclado(); Fechar(); break;
+                case Keys.Back:
+                    if (termCursor > 0)
+                    {
+                        int ini = ctrl ? InicioPalavra(termCursor) : termCursor - 1;
+                        termEntrada = termEntrada.Remove(ini, termCursor - ini); termCursor = ini;
+                    }
+                    break;
+                case Keys.Delete: if (termCursor < termEntrada.Length) termEntrada = termEntrada.Remove(termCursor, 1); break;
+                case Keys.Left: termCursor = ctrl ? InicioPalavra(termCursor) : Math.Max(0, termCursor - 1); break;
+                case Keys.Right: termCursor = Math.Min(termEntrada.Length, termCursor + 1); break;
+                case Keys.Home: termCursor = 0; break;
+                case Keys.End: termCursor = termEntrada.Length; break;
+                case Keys.Up:
+                case Keys.Down:
+                    var h = term.Historico;
+                    if (h.Count == 0) break;
+                    if (e.KeyCode == Keys.Up) termHist = termHist < 0 ? h.Count - 1 : Math.Max(0, termHist - 1);
+                    else termHist = termHist < 0 ? -1 : termHist + 1;
+                    if (termHist >= h.Count) termHist = -1;
+                    termEntrada = termHist < 0 ? "" : h[termHist]; termCursor = termEntrada.Length;
+                    break;
+                case Keys.PageUp: termRolagem += 4; break;
+                case Keys.PageDown: termRolagem = Math.Max(0, termRolagem - 4); break;
+                case Keys.C:
+                    if (!ctrl) { feito = false; break; }
+                    if (term.Rodando) term.Parar(); else { termEntrada = ""; termCursor = 0; }
+                    break;
+                case Keys.L: if (ctrl) term.Limpar(); else feito = false; break;
+                case Keys.V:
+                    if (!ctrl) { feito = false; break; }
+                    string cola = "";
+                    try { cola = Clipboard.GetText(); } catch { }
+                    cola = cola.Replace("\r\n", "; ").Replace("\n", "; ").Replace("\r", "").Replace("\t", " ");
+                    termEntrada = termEntrada.Insert(termCursor, cola); termCursor += cola.Length;
+                    break;
+                case Keys.Tab: break;
+                default: feito = false; break;
+            }
+            if (feito) { e.Handled = true; e.SuppressKeyPress = true; Pedir(); }
+        }
+
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            base.OnKeyPress(e);
+            if (!termFocado || char.IsControl(e.KeyChar)) return;
+            termEntrada = termEntrada.Insert(termCursor, e.KeyChar.ToString());
+            termCursor++;
+            termHist = -1;
+            e.Handled = true;
+            Pedir();
+        }
+
+        int InicioPalavra(int i)
+        {
+            while (i > 0 && termEntrada[i - 1] == ' ') i--;
+            while (i > 0 && termEntrada[i - 1] != ' ') i--;
+            return i;
+        }
+
+        static string PastaCurta(string p)
+        {
+            string casa = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (p.StartsWith(casa, StringComparison.OrdinalIgnoreCase)) p = "~" + p.Substring(casa.Length);
+            return p;
+        }
+
+        void AbrirTerminalDeVerdade()
+        {
+            string pasta = System.IO.Directory.Exists(term.Pasta) ? term.Pasta : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            Fechar();
+            try { Process.Start(new ProcessStartInfo("wt.exe", "-d \"" + pasta.TrimEnd('\\') + "\\.\"") { UseShellExecute = true }); }
+            catch
+            {
+                try { Process.Start(new ProcessStartInfo("powershell.exe", "-NoLogo") { UseShellExecute = true, WorkingDirectory = pasta }); } catch { }
+            }
+        }
+
+        // PowerShell numa caixinha: cabeçalho com a pasta, as últimas linhas da saída e a linha de digitar
+        void DesenharTerminal(RectangleF r, double ca)
+        {
+            float p = 16 * s, dir = r.Right - 26 * s;
+            // cabeçalho
+            Texto("PowerShell", fMini, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 9 * s, 80 * s, 20 * s), sfE);
+            float px = r.X + p + Medir("PowerShell", fMini) + 8 * s;
+            float rb = 12 * s, cxAbrir = dir - rb, cy = r.Y + 19 * s;
+            Botao(new RectangleF(cxAbrir - rb, cy - rb, rb * 2, rb * 2), AbrirTerminalDeVerdade, true,
+                c => Texto("\uE8A7", fIco, A(Cinza, ca), new RectangleF(cxAbrir - rb, cy - rb, rb * 2, rb * 2), sfC), ca);
+            float limCab = cxAbrir - rb - 6 * s;
+            if (term.Rodando)
+            {
+                float cxPara = cxAbrir - rb * 2 - 4 * s;
+                Botao(new RectangleF(cxPara - rb, cy - rb, rb * 2, rb * 2), () => term.Parar(), true,
+                    c => { using (var b = new SolidBrush(A(Laranja, ca))) g.FillRectangle(b, cxPara - 4.5f * s, cy - 4.5f * s, 9 * s, 9 * s); }, ca);
+                limCab = cxPara - rb - 6 * s;
+            }
+            Texto(PastaCurta(term.Pasta), fMini, A(CinzaEsc, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
+
+            // saída
+            float caixaH = 28 * s, caixaY = r.Bottom - 14 * s - caixaH;
+            float topo = r.Y + 34 * s, lh = 14.5f * s;
+            int cabem = Math.Max(1, (int)((caixaY - 6 * s - topo) / lh));
+            var linhas = term.Copia();
+            termRolagem = Math.Max(0, Math.Min(termRolagem, linhas.Count - cabem));
+            int fim = linhas.Count - termRolagem, ini = Math.Max(0, fim - cabem);
+            float x0 = r.X + p;
+            if (linhas.Count == 0)
+            {
+                Texto("rode qualquer comando do PowerShell aqui", fMini, A(CinzaEsc, ca), new RectangleF(x0, topo + 4 * s, dir - x0, 18 * s), sfE);
+                Texto("Enter roda  ·  ↑ ↓ histórico  ·  Ctrl+C cancela  ·  Esc fecha", fMini, A(Color.FromArgb(90, 90, 96), ca), new RectangleF(x0, topo + 24 * s, dir - x0, 18 * s), sfE);
+            }
+            for (int i = ini; i < fim; i++)
+            {
+                var l = linhas[i];
+                float y = topo + (i - ini + (cabem - (fim - ini))) * lh;
+                var rc = new RectangleF(x0, y, dir - x0, lh);
+                if (l.Tipo == 2)
+                {
+                    Texto("›", fMono, A(Laranja, ca), rc, sfMono);
+                    Texto(l.Texto, fMono, A(Color.White, ca), new RectangleF(x0 + monoW * 2, y, dir - x0 - monoW * 2, lh), sfMono);
+                }
+                else Texto(l.Texto, fMono, A(l.Tipo == 1 ? Color.FromArgb(255, 110, 100) : Color.FromArgb(205, 205, 210), ca), rc, sfMono);
+            }
+            if (termRolagem > 0)
+                Texto("↓ " + termRolagem, fMini, A(CinzaEsc, ca), new RectangleF(dir - 60 * s, topo - 2 * s, 60 * s, 16 * s), sfD);
+
+            // linha de digitar
+            var caixa = new RectangleF(Px(x0), Px(caixaY), Px(dir - x0), Px(caixaH));
+            using (var b = new SolidBrush(A(Color.FromArgb(26, 26, 29), ca)))
+            using (var pa = Pilula(caixa, 9 * s, false)) g.FillPath(b, pa);
+            if (termFocado)
+                using (var pen = new Pen(A(Color.FromArgb(110, 255, 159, 10), ca), 1f * s))
+                using (var pa = Pilula(caixa, 9 * s, false)) g.DrawPath(pen, pa);
+            float tx = caixa.X + 10 * s;
+            Texto("›", fMono, A(term.Rodando ? CinzaEsc : Laranja, ca), new RectangleF(tx, caixa.Y, 12 * s, caixa.Height), sfMono);
+            tx += monoW * 2;
+            float larg = caixa.Right - 10 * s - tx;
+            if (term.Rodando)
+                Texto("rodando…  Ctrl+C para parar", fMini, A(CinzaEsc, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfE);
+            else if (termEntrada.Length == 0 && !termFocado)
+                Texto("clique para digitar", fMini, A(CinzaEsc, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfE);
+            else
+            {
+                int vis = Math.Max(5, (int)(larg / monoW) - 1);
+                int de = Math.Max(0, termCursor - vis);
+                string parte = termEntrada.Substring(de, Math.Min(vis, termEntrada.Length - de));
+                Texto(parte, fMono, A(Color.White, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfMono);
+                if (termFocado)
+                    using (var b = new SolidBrush(A(Laranja, ca)))
+                        g.FillRectangle(b, Px(tx + (termCursor - de) * monoW), caixa.Y + 7 * s, Math.Max(1, 1.5f * s), caixa.Height - 14 * s);
+            }
         }
 
         void DesenharTimer(RectangleF r, double ca)

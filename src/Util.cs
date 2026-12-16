@@ -106,7 +106,7 @@ namespace IlhaDinamica
         public bool EsconderParada;   // some quando não tem nada acontecendo
         public bool ReservarTopo;     // reserva uma faixa no topo (as janelas maximizadas começam abaixo da ilha)
         // seções da ilha aberta (cada uma desligada não gasta nada)
-        public bool SecCopiados = true, SecUso = true, SecBaterias, SecTimer = true;
+        public bool SecCopiados = true, SecUso = true, SecBaterias, SecTimer = true, SecTerminal = true;
         public bool Gravar;
         public bool Translucida = true;   // parada há uns segundos, a ilha fica meio transparente (aparece de novo com novidade)
         public int PularVolta = 10, PularFrente = 30;   // segundos dos botões de voltar e avançar do player
@@ -131,6 +131,7 @@ namespace IlhaDinamica
                         c.SecUso = Convert.ToInt32(k.GetValue("SecUso", 1)) != 0;
                         c.SecBaterias = Convert.ToInt32(k.GetValue("SecBaterias", 0)) != 0;
                         c.SecTimer = Convert.ToInt32(k.GetValue("SecTimer", 1)) != 0;
+                        c.SecTerminal = Convert.ToInt32(k.GetValue("SecTerminal", 1)) != 0;
                         c.Translucida = Convert.ToInt32(k.GetValue("Translucida", 1)) != 0;
                         c.PularVolta = Pulo(k.GetValue("PularVolta"), 10);
                         c.PularFrente = Pulo(k.GetValue("PularFrente"), 30);
@@ -155,6 +156,7 @@ namespace IlhaDinamica
                     k.SetValue("SecUso", SecUso ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("SecBaterias", SecBaterias ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("SecTimer", SecTimer ? 1 : 0, RegistryValueKind.DWord);
+                    k.SetValue("SecTerminal", SecTerminal ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("Gravar", Gravar ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("Translucida", Translucida ? 1 : 0, RegistryValueKind.DWord);
                     k.SetValue("PularVolta", PularVolta, RegistryValueKind.DWord);
