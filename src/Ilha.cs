@@ -159,6 +159,7 @@ namespace IlhaDinamica
         protected override void WndProc(ref Message m)
         {
             if (m.Msg == Copiados.WM_CLIPBOARDUPDATE) { copiados.Avisado(); return; }
+            if (m.Msg == WM_SHELLHOOK && arrastando && (m.WParam.ToInt64() & 0xFFFF) == 0x8006) { TrazerDaBarra(m.LParam); return; }   // HSHELL_FLASH
             if (m.Msg == WM_QUADRO) { Interlocked.Exchange(ref pendente, 0); Quadro(); return; }
             if (m.Msg == 0x0021) { m.Result = (IntPtr)(aberta && pagina == PTerm ? 1 : 3); return; }   // WM_MOUSEACTIVATE: só ativa no terminal
             base.WndProc(ref m);
@@ -537,6 +538,57 @@ namespace IlhaDinamica
             if (janelaVisivel && (modo == Modo.Crono || (aberta && pagina == PTimer))) Pedir();
         }
 
+        // Arrastar para outro programa. Parar em cima de um app na barra de tarefas deve trazer a janela
+        // dele (como no arrastar do Explorer). A barra tenta, mas o Windows nega porque quem tem o mouse é a
+        // ilha, e o botão só pisca de laranja. Então, só enquanto o arrastar dura, a ilha escuta esse piscar
+        // (gancho do shell) e traz ela mesma a janela, uma vez por janela.
+        static readonly int WM_SHELLHOOK = N.RegisterWindowMessage("SHELLHOOK");
+        IntPtr trazida;
+
+        void Arrastar(object d)
+        {
+            trazida = IntPtr.Zero;
+            bool gancho = N.RegisterShellHookWindow(hwnd);
+            try { DoDragDrop(d, DragDropEffects.Copy); }
+            finally { if (gancho) N.DeregisterShellHookWindow(hwnd); }
+        }
+
+        void TrazerDaBarra(IntPtr janela)
+        {
+            // uma tentativa por janela: a tentativa que falha também faz piscar, e isso não pode virar laço
+            if (janela == IntPtr.Zero || janela == trazida || janela == N.GetForegroundWindow()) return;
+            N.PONTO p; N.GetCursorPos(out p);
+            if (!NaBarra(p, "Shell_TrayWnd") && !NaBarra(p, "Shell_SecondaryTrayWnd")) return;   // outro app piscando por outro motivo
+            trazida = janela;
+            // quem pode trocar a janela da frente é o app que já está na frente: a ilha se junta por um
+            // instante à fila de entrada dele, troca, e se separa
+            IntPtr fg = N.GetForegroundWindow();
+            uint pid, tFg = fg != IntPtr.Zero ? N.GetWindowThreadProcessId(fg, out pid) : 0, eu = N.GetCurrentThreadId();
+            bool junto = tFg != 0 && tFg != eu && N.AttachThreadInput(eu, tFg, true);
+            try
+            {
+                if (N.IsIconic(janela)) N.ShowWindow(janela, 9);   // SW_RESTORE
+                N.BringWindowToTop(janela);
+                N.SetForegroundWindow(janela);
+            }
+            finally { if (junto) N.AttachThreadInput(eu, tFg, false); }
+            bool ok = N.GetForegroundWindow() == janela;
+            if (!ok)
+            {
+                // não deu: pelo menos não deixa o botão piscando de laranja para sempre
+                var f = new N.FLASHWINFO { cbSize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(N.FLASHWINFO)), hwnd = janela, flags = 0 };
+                N.FlashWindowEx(ref f);
+            }
+        }
+
+        static bool NaBarra(N.PONTO p, string classe)
+        {
+            IntPtr b = N.FindWindow(classe, null);
+            N.RECT r;
+            return b != IntPtr.Zero && N.GetWindowRect(b, out r) && p.X >= r.L && p.X < r.R && p.Y >= r.T && p.Y < r.B;
+        }
+
+
         List<int> Paginas()
         {
             var l = new List<int> { PAgora };
@@ -763,7 +815,7 @@ namespace IlhaDinamica
                 var d = copiados.Dados(it);
                 if (d == null) return;
                 arrastando = true;
-                try { DoDragDrop(d, DragDropEffects.Copy); } catch { }
+                try { Arrastar(d); } catch { }
                 arrastando = false;
             }
         }

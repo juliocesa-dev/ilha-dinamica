@@ -326,21 +326,16 @@ namespace IlhaDinamica
             catch { }
         }
 
-        public DataObject Dados(ItemCopiado it)
+        // o que vai no arrastar: arquivo (print, gravação) do jeito do Explorer, ou o texto
+        public object Dados(ItemCopiado it)
         {
+            if (!it.Video && !it.Imagem) { var t = new DataObject(); t.SetText(it.Texto); return t; }
+            if (it.Imagem) it.Pronto.WaitOne(2000);
+            if (!File.Exists(it.Caminho)) return null;
+            var shell = ArrastoShell.Criar(it.Caminho, it.Base);
+            if (shell != null) return shell;
             var d = new DataObject();
-            if (it.Video)
-            {
-                if (!File.Exists(it.Caminho)) return null;
-                d.SetFileDropList(new StringCollection { it.Caminho });
-            }
-            else if (!it.Imagem) d.SetText(it.Texto);
-            else
-            {
-                it.Pronto.WaitOne(2000);
-                if (!File.Exists(it.Caminho)) return null;
-                d.SetFileDropList(new StringCollection { it.Caminho });
-            }
+            d.SetFileDropList(new StringCollection { it.Caminho });
             return d;
         }
 
@@ -359,6 +354,101 @@ namespace IlhaDinamica
                 g.DrawImage(img, new Rectangle(0, 0, px, px), src.X, src.Y, src.Width, src.Height, GraphicsUnit.Pixel, ia);
             }
             return bmp;
+        }
+    }
+
+    // Arrastar igual ao do Explorer: o objeto de dados do próprio Windows para o arquivo, com a miniatura
+    // acompanhando o mouse. Só assim a barra de tarefas do Windows 11 troca de janela quando o arrastar
+    // passa por cima de um app (ex.: levar o print até o WhatsApp pela barra e soltar lá dentro).
+    static class ArrastoShell
+    {
+        [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IShellItem
+        {
+            [PreserveSig] int BindToHandler(IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid bhid, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object ppv);
+        }
+
+        [ComImport, Guid("DE5BF786-477A-11D2-839D-00C04FD918D0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IDragSourceHelper
+        {
+            [PreserveSig] int InitializeFromBitmap(ref SHDRAGIMAGE img, System.Runtime.InteropServices.ComTypes.IDataObject obj);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct SHDRAGIMAGE { public int cx, cy, ox, oy; public IntPtr hbmp; public int chave; }
+
+        [ComImport, Guid("4657278A-411B-11d2-839A-00C04FD918D0")] class DragDropHelper { }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        static extern int SHCreateItemFromParsingName(string caminho, IntPtr pbc, [MarshalAs(UnmanagedType.LPStruct)] Guid riid, out IShellItem item);
+
+        static readonly Guid BHID_DataObject = new Guid("B8C0BD9F-ED24-455c-83E6-D5390C4FE8C4");
+        static readonly Guid IID_IDataObject = new Guid("0000010e-0000-0000-C000-000000000046");
+
+        public static object Criar(string arquivo, Bitmap mini)
+        {
+            try
+            {
+                IShellItem item;
+                if (SHCreateItemFromParsingName(arquivo, IntPtr.Zero, typeof(IShellItem).GUID, out item) != 0 || item == null) return null;
+                object o;
+                int hr = item.BindToHandler(IntPtr.Zero, BHID_DataObject, IID_IDataObject, out o);
+                Marshal.ReleaseComObject(item);
+                var dados = o as System.Runtime.InteropServices.ComTypes.IDataObject;
+                if (hr != 0 || dados == null) return null;
+                if (mini != null) Imagem(dados, mini);
+                return dados;
+            }
+            catch { return null; }
+        }
+
+        // a miniatura arredondada embaixo do cursor (o Windows cuida de mostrar e soltar o bitmap)
+        static void Imagem(System.Runtime.InteropServices.ComTypes.IDataObject dados, Bitmap mini)
+        {
+            const int px = 96;
+            IntPtr hbmp = IntPtr.Zero;
+            try
+            {
+                using (var b = new Bitmap(px, px, PixelFormat.Format32bppArgb))
+                {
+                    using (var g = Graphics.FromImage(b))
+                    using (var cam = new GraphicsPath())
+                    {
+                        g.SmoothingMode = SmoothingMode.AntiAlias;
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        float r = 14, d = r * 2, w = px - 1;
+                        cam.AddArc(0, 0, d, d, 180, 90); cam.AddArc(w - d, 0, d, d, 270, 90);
+                        cam.AddArc(w - d, w - d, d, d, 0, 90); cam.AddArc(0, w - d, d, d, 90, 90); cam.CloseFigure();
+                        using (var tb = new TextureBrush(mini))
+                        {
+                            tb.ScaleTransform(px / (float)mini.Width, px / (float)mini.Height);
+                            g.FillPath(tb, cam);
+                        }
+                        using (var p = new Pen(Color.FromArgb(150, 255, 255, 255), 1.5f)) g.DrawPath(p, cam);
+                    }
+                    // DIB de cima para baixo com alfa pré-multiplicado, como o Windows pede
+                    var bmi = new N.BMIH { biSize = 40, biWidth = px, biHeight = -px, biPlanes = 1, biBitCount = 32 };
+                    IntPtr bits;
+                    hbmp = N.CreateDIBSection(IntPtr.Zero, ref bmi, 0, out bits, IntPtr.Zero, 0);
+                    if (hbmp == IntPtr.Zero) return;
+                    var bd = b.LockBits(new Rectangle(0, 0, px, px), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+                    var buf = new byte[px * px * 4];
+                    for (int y = 0; y < px; y++) Marshal.Copy(bd.Scan0 + y * bd.Stride, buf, y * px * 4, px * 4);
+                    b.UnlockBits(bd);
+                    for (int i = 0; i < buf.Length; i += 4)
+                    {
+                        int a = buf[i + 3];
+                        buf[i] = (byte)(buf[i] * a / 255); buf[i + 1] = (byte)(buf[i + 1] * a / 255); buf[i + 2] = (byte)(buf[i + 2] * a / 255);
+                    }
+                    Marshal.Copy(buf, 0, bits, buf.Length);
+                }
+                var img = new SHDRAGIMAGE { cx = px, cy = px, ox = px / 2, oy = px / 2, hbmp = hbmp, chave = -1 };
+                var h = (IDragSourceHelper)new DragDropHelper();
+                if (h.InitializeFromBitmap(ref img, dados) == 0) hbmp = IntPtr.Zero;   // agora é do Windows
+                Marshal.ReleaseComObject(h);
+            }
+            catch { }
+            finally { if (hbmp != IntPtr.Zero) N.DeleteObject(hbmp); }
         }
     }
 }
