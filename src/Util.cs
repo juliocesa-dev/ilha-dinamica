@@ -62,8 +62,8 @@ namespace IlhaDinamica
             {"chrome","Chrome"},{"msedge","Edge"},{"firefox","Firefox"},{"spotify","Spotify"},{"opera","Opera"},
             {"brave","Brave"},{"vivaldi","Vivaldi"},{"vlc","VLC"},{"discord","Discord"},{"obs64","OBS"},{"obs","OBS"},
             {"whatsappdesktop","WhatsApp"},{"whatsapp","WhatsApp"},{"ms-teams","Teams"},{"teams","Teams"},{"zoom","Zoom"},
-            {"slack","Slack"},{"telegram","Telegram"},{"zunemusic","Media Player"},{"windowscamera","Câmera"},
-            {"windowssoundrecorder","Gravador"},{"steamwebhelper","Steam"},{"steam","Steam"},{"deezer","Deezer"},
+            {"slack","Slack"},{"telegram","Telegram"},{"zunemusic","Media Player"},{"windowscamera",L.T("Câmera", "Camera")},
+            {"windowssoundrecorder",L.T("Gravador", "Sound Recorder")},{"steamwebhelper","Steam"},{"steam","Steam"},{"deezer","Deezer"},
             {"applemusic","Apple Music"},{"tidal","TIDAL"},{"claude","Claude"}
         };
 
@@ -100,6 +100,23 @@ namespace IlhaDinamica
     }
 
     // Preferências guardadas em HKCU\Software\IlhaDinamica.
+    // Idioma da interface: português quando o Windows está em português, inglês em qualquer outro.
+    // Decide uma vez, ao abrir; os dois textos de cada frase já estão no exe, nada é carregado.
+    // ILHA_IDIOMA=en (ou pt) força um idioma, para testar.
+    static class L
+    {
+        public static readonly bool Pt = Decidir();
+
+        static bool Decidir()
+        {
+            var f = Environment.GetEnvironmentVariable("ILHA_IDIOMA");
+            if (!string.IsNullOrEmpty(f)) return f.StartsWith("pt", StringComparison.OrdinalIgnoreCase);
+            return System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "pt";
+        }
+
+        public static string T(string pt, string en) { return Pt ? pt : en; }
+    }
+
     sealed class Config
     {
         public int Estilo;            // 0 = ilha flutuante, 1 = colada no topo
