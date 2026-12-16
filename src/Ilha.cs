@@ -28,7 +28,7 @@ namespace IlhaDinamica
         readonly Midia midia = new Midia();
         readonly Privacidade priv = new Privacidade();
         readonly Eventos eventos = new Eventos();
-        readonly bool recemInstalada;
+        readonly bool recemInstalada, atualizada;
         Faixa faixa;
         readonly Copiados copiados = new Copiados();
         readonly Sistema sis = new Sistema();
@@ -109,9 +109,9 @@ namespace IlhaDinamica
         static readonly uint meuPid = (uint)Process.GetCurrentProcess().Id;
         float TopoIlha { get { return cfg.Estilo == 0 ? 6 * s : 0; } }
 
-        public Ilha(bool recemInstalada)
+        public Ilha(bool recemInstalada, bool atualizada)
         {
-            this.recemInstalada = recemInstalada;
+            this.recemInstalada = recemInstalada; this.atualizada = atualizada;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
@@ -286,6 +286,7 @@ namespace IlhaDinamica
             eventos.Iniciar();
 
             if (recemInstalada) MostrarAviso(GOk, Color.White, "Ilha Dinâmica instalada", "encoste o mouse no topo para abrir");
+            else if (atualizada) MostrarAviso(GOk, Color.White, "Ilha Dinâmica atualizada", "versão " + Program.Versao);
 
             mY.Alvo = 0; mA.Alvo = 1;   // entra descendo
             AtualizarAlvo();
@@ -300,6 +301,29 @@ namespace IlhaDinamica
         }
 
         // chamado pelo Program quando outra cópia é aberta
+        // "Procurar atualização" do menu (Atualizador.cs): procura só quando a pessoa pede e, se
+        // tiver versão nova, já baixa e instala; a ilha fecha e volta sozinha na versão nova.
+        const string GProcurar = "\uE895", GBaixar = "\uE896";
+        bool procurandoAtualizacao;
+
+        void ProcurarAtualizacao()
+        {
+            if (procurandoAtualizacao) return;
+            procurandoAtualizacao = true;
+            MostrarAviso(GProcurar, Color.White, "Procurando atualização", "versão atual " + Program.Versao);
+            Atualizador.Procurar(r => BeginInvoke((Action)(() =>
+            {
+                if (r.Erro != null) { procurandoAtualizacao = false; MostrarAviso(GInfo, Laranja, "Não deu para procurar", r.Erro); return; }
+                if (r.Nova == null) { procurandoAtualizacao = false; MostrarAviso(GOk, Color.White, "A ilha está atualizada", "versão " + Program.Versao); return; }
+                MostrarAviso(GBaixar, Color.White, "Atualizando para a " + r.Nova.ToString(3), "a ilha volta sozinha em instantes");
+                Atualizador.Baixar(r, erro => BeginInvoke((Action)(() =>
+                {
+                    procurandoAtualizacao = false;
+                    MostrarAviso(GInfo, Laranja, "Não deu para atualizar", erro);
+                })));
+            })));
+        }
+
         public void JaRodando() { MostrarAviso(GInfo, Color.White, "A ilha já está rodando", "encoste o mouse no topo para abrir"); }
 
         // ---------- posição e tela ----------
@@ -787,11 +811,13 @@ namespace IlhaDinamica
             esc.Click += (a, b) => { cfg.EsconderParada = !cfg.EsconderParada; cfg.Salvar(); AtualizarAlvo(); };
             var ini = new ToolStripMenuItem("Iniciar com o Windows") { Checked = Config.IniciaComWindows };
             ini.Click += (a, b) => { Config.IniciaComWindows = !Config.IniciaComWindows; };
+            var atu = new ToolStripMenuItem("Procurar atualização") { Enabled = !procurandoAtualizacao };
+            atu.Click += (a, b) => ProcurarAtualizacao();
             var des = new ToolStripMenuItem("Desinstalar…") { Enabled = Program.Instalada };
             des.Click += (a, b) => { try { Process.Start(Application.ExecutablePath, "--desinstalar"); } catch { } };
             var sair = new ToolStripMenuItem("Sair");
             sair.Click += (a, b) => Application.Exit();
-            m.Items.AddRange(new ToolStripItem[] { ilha, topo, res, new ToolStripSeparator(), secoes, pulo, trn, esc, ini, new ToolStripSeparator(), des, sair });
+            m.Items.AddRange(new ToolStripItem[] { ilha, topo, res, new ToolStripSeparator(), secoes, pulo, trn, esc, ini, new ToolStripSeparator(), atu, des, sair });
             menuAberto = true;
             m.Closed += (a, b) => { menuAberto = false; BeginInvoke((Action)(() => m.Dispose())); };
             m.Show(Cursor.Position);

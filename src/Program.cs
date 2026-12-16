@@ -46,12 +46,12 @@ namespace IlhaDinamica
             Application.SetCompatibleTextRenderingDefault(false);
 
             int ir = Array.IndexOf(args, "--retratos");
-            if (ir >= 0 && ir + 1 < args.Length) { using (var f = new Ilha(false)) f.Retratos(args[ir + 1]); return; }
+            if (ir >= 0 && ir + 1 < args.Length) { using (var f = new Ilha(false, false)) f.Retratos(args[ir + 1]); return; }
             if (args.Contains("--desinstalar")) { Desinstalar(args.Contains("--silencioso")); return; }
             // --inicio vem do "Iniciar com o Windows": abre a ilha mesmo numa cópia não instalada
             // (sem isso, uma cópia portátil marcada para iniciar com o Windows abria o instalador no boot)
             bool soRodar = args.Contains("--portatil") || args.Contains("--inicio");
-            if (!Instalada && !soRodar) { Instalar(args.Contains("--silencioso")); return; }
+            if (!Instalada && !soRodar) { Instalar(args.Contains("--silencioso"), args.Contains("--atualizada")); return; }
 
             bool nova;
             using (var mtx = new Mutex(true, Mutex_, out nova))
@@ -63,7 +63,7 @@ namespace IlhaDinamica
                 }
                 var sair = new EventWaitHandle(false, EventResetMode.AutoReset, EvSair);
                 var mostrar = new EventWaitHandle(false, EventResetMode.AutoReset, EvMostrar);
-                var ilha = new Ilha(args.Contains("--instalada"));
+                var ilha = new Ilha(args.Contains("--instalada"), args.Contains("--atualizada"));
                 var t = new Thread(() =>
                 {
                     while (true)
@@ -98,7 +98,7 @@ namespace IlhaDinamica
             Thread.Sleep(150);
         }
 
-        static void Instalar(bool silencioso)
+        static void Instalar(bool silencioso, bool atualizada)
         {
             bool jaTem = File.Exists(ExeInstalado);
             string msg = jaTem
@@ -131,7 +131,7 @@ namespace IlhaDinamica
                     k.SetValue("EstimatedSize", (int)Math.Max(1, new FileInfo(ExeInstalado).Length / 1024), RegistryValueKind.DWord);
                 }
 
-                Process.Start(ExeInstalado, "--instalada");
+                Process.Start(ExeInstalado, atualizada ? "--atualizada" : "--instalada");
             }
             catch (Exception e)
             {
