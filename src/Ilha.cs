@@ -69,6 +69,7 @@ namespace IlhaDinamica
         readonly Mola mH = new Mola(32, 420, 0.8);
         readonly Mola mY = new Mola(-50, 300, 0.82);
         readonly Mola mA = new Mola(0, 600, 1.0) { Eps = 0.003 };
+        readonly Mola mPag = new Mola(0, 380, 0.78) { Eps = 0.002 };   // posição do marcador de seção (em seções)
 
         float s = 1f;
         N.RECT mon; IntPtr monH;
@@ -173,11 +174,12 @@ namespace IlhaDinamica
             using (var lb = new LinearGradientBrush(new Rectangle(0, 0, 160, 160), Color.FromArgb(255, 70, 120), Color.FromArgb(90, 40, 200), 45f))
                 gg.FillRectangle(lb, 0, 0, 160, 160);
             midia.Simular("Blinding Lights", "The Weeknd", "Spotify", capa, Color.FromArgb(255, 110, 160), true, 200, 71);
-            double conteudo = 1;
+            double conteudo = 1; bool trocandoPag = false;
             Action<string> foto = nome =>
             {
                 AtualizarAlvo();
                 foreach (var m in new[] { mW, mH, mY, mA }) { m.X = m.Alvo; m.V = 0; }
+                if (!trocandoPag) { mPag.X = mPag.Alvo = Math.Max(0, Paginas().IndexOf(pagina)); mPag.V = 0; }
                 modoDesde = Agora - 0.03 - 0.13 * (1 - conteudo) - (conteudo >= 1 ? 1 : 0);
                 ultimoDesenho = new RectangleF(0, 0, cw, ch);
                 Desenhar();
@@ -210,6 +212,7 @@ namespace IlhaDinamica
             pagina = PSis; sis.Cpu = 12; sis.Ram = 48; sis.Gpu = 31; sis.GpuTemp = 52; sis.BateriasLidas = true; foto("12_secao_sistema_sem_bateria");
             sis.Baterias = new List<Bateria> { new Bateria { Nome = "WH-1000XM5", Pct = 80, Glifo = "\uE7F6" }, new Bateria { Nome = "Controle Xbox", Pct = 15, Glifo = "\uE7FC" } };
             foto("13_secao_sistema");
+            trocandoPag = true; mPag.Alvo = 2; mPag.X = 1.55; mPag.V = 5; foto("13c_trocando_secao"); trocandoPag = false;
             cfg.SecUso = false; foto("13b_so_baterias"); cfg.SecUso = true;
             pagina = PTimer; foto("14_timer_vazio");
             crono.Somar(TimeSpan.FromMinutes(5)); crono.TimerPlayPausa(); foto("15_timer_andando");
@@ -550,6 +553,7 @@ namespace IlhaDinamica
             if (!cfg.SecTimer) { crono.TimerZerar(); crono.CronoZerar(); }
             if (!cfg.SecTerminal) { term.Parar(); term.Limpar(); termEntrada = ""; termCursor = 0; }
             if (!Paginas().Contains(pagina)) { pagina = PAgora; dirPag = 0; }
+            mPag.X = mPag.Alvo = Math.Max(0, Paginas().IndexOf(pagina)); mPag.V = 0;
             AtualizarAlvo();
             N.Enxugar();
         }
@@ -649,7 +653,7 @@ namespace IlhaDinamica
 
         void Abrir()
         {
-            aberta = true; fantasma = false; naBorda = -1; saindo = -1; abertaDesde = Agora; pagina = 0; dirPag = 0;
+            aberta = true; fantasma = false; naBorda = -1; saindo = -1; abertaDesde = Agora; pagina = 0; dirPag = 0; mPag.X = mPag.Alvo = 0; mPag.V = 0;
             Atravessar(false);
             AtualizarAlvo();
         }
@@ -932,7 +936,7 @@ namespace IlhaDinamica
             int idx = Math.Max(0, lista.IndexOf(pagina));
             if (lista.Count < 2) { mH.V += d * 70; Pedir(); return; }   // uma seção só: só um quique
             int ni = (idx + d + lista.Count) % lista.Count;   // dá a volta: da primeira para a última e vice-versa
-            pagina = lista[ni]; dirPag = d; modoDesde = t; fadeAtraso = 0; fadeDur = 0.09; hover = -1; apertado = -1; sobreBarra = false; barraHit = RectangleF.Empty;
+            pagina = lista[ni]; dirPag = d; mPag.Alvo = ni; modoDesde = t; fadeAtraso = 0; fadeDur = 0.09; hover = -1; apertado = -1; sobreBarra = false; barraHit = RectangleF.Empty;
             if (pagina == PSis) sis.Amostrar(t, cfg.SecUso);
             AtualizarAlvo();
         }
@@ -1080,6 +1084,7 @@ namespace IlhaDinamica
             mov |= mH.Passo(dt);
             mov |= mY.Passo(dt);
             mov |= mA.Passo(dt);
+            mov |= mPag.Passo(dt);
             bool fade = t - modoDesde < fadeAtraso + fadeDur + 0.02 || (modo == Modo.Midia && t - trocaEm < 0.55);
             bool eq = (modo == Modo.Midia || (modo == Modo.Aberta && pagina == PAgora)) && midia.Tocando && mA.X > 0.01;
             if (aberta && pagina == PCop && copiados.Itens.Exists(i => i.CopiadoAte > t)) eq = true;   // o "✓" precisa sumir
@@ -1410,14 +1415,22 @@ namespace IlhaDinamica
             }
             g.Restore(st);
 
-            // indicador de seção (bolinhas na direita)
+            // indicador de seção: um trilho fino na direita com um marcador que desliza até a seção atual
+            // (um elemento só, com qualquer número de seções). Na troca, o marcador estica um pouco no movimento.
             var lista = Paginas();
             if (lista.Count < 2) return;
-            int atual = lista.IndexOf(pagina);
-            float rad = 2.3f * s, passo = 9 * s, x = r.Right - 9 * s, y0 = r.Y + r.Height / 2 - passo * (lista.Count - 1) / 2f;
-            for (int i = 0; i < lista.Count; i++)
-                using (var b = new SolidBrush(i == atual ? Color.FromArgb(235, 255, 255, 255) : Color.FromArgb(70, 255, 255, 255)))
-                    g.FillEllipse(b, x - rad, y0 + i * passo - rad, rad * 2, rad * 2);
+            int n = lista.Count;
+            float lw = 3 * s, trilho = Math.Min(44 * s, r.Height - 40 * s), x = r.Right - 9 * s - lw / 2, y0 = r.Y + (r.Height - trilho) / 2;
+            float mk = Math.Max(7 * s, trilho / n);
+            double pos = Math.Max(-0.3, Math.Min(n - 0.7, mPag.X));
+            float estica = (float)Math.Min(mk * 0.8, Math.Abs(mPag.V) * 1.6 * s);
+            float my = y0 + (float)(pos / (n - 1)) * (trilho - mk) - (mPag.V < 0 ? estica : 0);
+            using (var b = new SolidBrush(Color.FromArgb(38, 255, 255, 255)))
+            using (var pa = Pilula(new RectangleF(x, y0, lw, trilho), lw / 2, false)) g.FillPath(b, pa);
+            var mr = RectangleF.Intersect(new RectangleF(x, my, lw, mk + estica), new RectangleF(x, y0, lw, trilho));
+            if (mr.Height > 0)
+                using (var b = new SolidBrush(Color.FromArgb(230, 255, 255, 255)))
+                using (var pa = Pilula(mr, lw / 2, false)) g.FillPath(b, pa);
         }
 
         static Bitmap Recortar(Bitmap src, int px, float raio)
