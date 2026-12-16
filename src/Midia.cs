@@ -22,6 +22,8 @@ namespace IlhaDinamica
         public byte[] CapaOriginal;   // arquivo da capa como veio (poucos KB): o player com a capa de fundo usa a resolução cheia
         public Color Cor = Color.FromArgb(235, 235, 240);
         public event Action<bool> Mudou;   // true = trocou a música
+        public int Quantas;   // sessões de mídia abertas no Windows (2 ou mais: o player mostra a troca de app)
+        string fixada;        // app escolhido na troca (AUMID): a ilha fica nele enquanto ele existir
 
         TimeSpan pos, dur, inicio;
         DateTimeOffset posQuando;
@@ -70,12 +72,20 @@ namespace IlhaDinamica
             catch { return false; }
         }
 
-        // Prefere a sessão que está tocando; se nenhuma toca, a "atual" do Windows.
+        // O app escolhido na troca, se ainda existe. Senão prefere a sessão que está tocando; se nenhuma
+        // toca, a "atual" do Windows. Obs.: abas do mesmo navegador chegam como UMA sessão (o navegador
+        // escolhe qual aba mostra), então a troca só aparece com apps diferentes (ex.: Spotify e Chrome).
         GlobalSystemMediaTransportControlsSession Escolher()
         {
+            var todas = man.GetSessions();
+            Quantas = todas.Count;
+            if (fixada != null)
+            {
+                foreach (var s in todas) if (s.SourceAppUserModelId == fixada) return s;
+                fixada = null;   // o app escolhido fechou: volta ao automático
+            }
             var cur = man.GetCurrentSession();
             if (cur != null && Tocando_(cur)) return cur;
-            var todas = man.GetSessions();
             foreach (var s in todas) if (Tocando_(s)) return s;
             if (cur != null) return cur;
             return todas.Count > 0 ? todas[0] : null;
@@ -226,6 +236,23 @@ namespace IlhaDinamica
         public void Pular(double segundos) { Buscar(PosicaoAgora() + TimeSpan.FromSeconds(segundos)); }
 
         public void Proxima() { if (ses != null) try { ses.TrySkipNextAsync(); } catch { } }
+
+        // passa para o próximo app com mídia e fica nele (pílula de troca do player)
+        public void TrocarApp()
+        {
+            if (man == null) return;
+            try
+            {
+                var todas = man.GetSessions();
+                if (todas.Count < 2) return;
+                int i = -1;
+                for (int k = 0; k < todas.Count; k++)
+                    if (ses != null && todas[k].SourceAppUserModelId == ses.SourceAppUserModelId) { i = k; break; }
+                fixada = todas[(i + 1) % todas.Count].SourceAppUserModelId;
+                Atualizar();
+            }
+            catch { }
+        }
         public void Anterior() { if (ses != null) try { ses.TrySkipPreviousAsync(); } catch { } }
 
         // relê a capa 1,2 s e 3,5 s depois de trocar de música (caso a imagem chegue atrasada)

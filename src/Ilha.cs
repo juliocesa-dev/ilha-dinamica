@@ -83,7 +83,7 @@ namespace IlhaDinamica
         readonly StringFormat sfD = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
         readonly StringFormat sfC = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
         readonly StringFormat sfM = new StringFormat(StringFormatFlags.LineLimit) { Trimming = StringTrimming.EllipsisWord, LineAlignment = StringAlignment.Near };   // só linhas inteiras, a última com "…"
-        Font fAnel, fCard, fIcoM;
+        Font fAnel, fCard, fIcoM, fIcoP;
 
         Modo modo = Modo.Parada; double modoDesde;
         double fadeAtraso = 0.03, fadeDur = 0.13;   // entrada do conteúdo (a troca de seção usa uma mais rápida)
@@ -242,6 +242,11 @@ namespace IlhaDinamica
             cfg.Estilo = 1; foto("20c_player_dividido_colada"); cfg.Estilo = 0;
             cfg.PlayerAberto = 2; foto("20e_capa_fundo"); conteudo = 0.5; foto("20f_capa_fundo_abrindo"); conteudo = 1;
             cfg.PlayerAberto = 0; foto("20g_player_inteiro"); cfg.PlayerAberto = playerAntes;
+            // dois apps com mídia: pílula de troca no lugar do nome do app
+            midia.Quantas = 2;
+            cfg.PlayerAberto = 0; foto("20h_troca_app_inteiro"); cfg.PlayerAberto = 1; foto("20h_troca_app_dividido");
+            cfg.PlayerAberto = 2; foto("20h_troca_app_fundo"); cfg.Estilo = 1; cfg.PlayerAberto = 1; foto("20h_troca_app_dividido_colada"); cfg.Estilo = 0;
+            cfg.PlayerAberto = playerAntes; midia.Quantas = 0;
             pagina = PTerm; aberta = true; foto("21_terminal_vazio");
             term.Simular(@"C:\Users\User\IlhaDinamica", "> git status", "On branch main", "Your branch is up to date with 'origin/main'.", "",
                 "nothing to commit, working tree clean", "> Get-Item nada",
@@ -457,6 +462,7 @@ namespace IlhaDinamica
             fAnel = new Font("Segoe UI Semibold", 12.5f * s, GraphicsUnit.Pixel);
             fCard = new Font("Segoe UI", 11f * s, GraphicsUnit.Pixel);
             fIcoM = FonteIcone(19f * s);
+            fIcoP = FonteIcone(10f * s);
             fPulo = new Font("Segoe UI Semibold", 10.5f * s, GraphicsUnit.Pixel);
             bool cascadia = Array.Exists(FontFamily.Families, f => f.Name == "Cascadia Mono");
             fMono = new Font(cascadia ? "Cascadia Mono" : "Consolas", 11.5f * s, GraphicsUnit.Pixel);
@@ -2378,7 +2384,8 @@ namespace IlhaDinamica
             float tx = r.X + p + lado + 14 * s, tw = r.Right - p - tx - 32 * s;
             Texto(midia.Titulo, fTit, A(Color.White, ca), new RectangleF(tx, r.Y + p + 1 * s, tw, 21 * s), sfE);
             Texto(midia.Artista, fSub, A(Cinza, ca), new RectangleF(tx, r.Y + p + 21 * s, tw, 19 * s), sfE);
-            Texto(midia.App, fMini, A(CinzaEsc, ca), new RectangleF(tx, r.Y + p + 40 * s, tw, 17 * s), sfE);
+            if (!PilulaApp(tx, r.Y + p + 48.5f * s, tw, ca))
+                Texto(midia.App, fMini, A(CinzaEsc, ca), new RectangleF(tx, r.Y + p + 40 * s, tw, 17 * s), sfE);
             Equalizador(r.Right - p - 10 * s, r.Y + p + 11 * s, 15 * s, ca);
             Pontinhos(r.Right - p - 28 * s, r.Y + p + 11 * s, ca);
 
@@ -2412,7 +2419,8 @@ namespace IlhaDinamica
             float p = 18 * s, tw = r.Width - 2 * p - 34 * s;
             Texto(midia.Titulo, fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + p, tw, 21 * s), sfE);
             Texto(midia.Artista, fSub, A(Color.FromArgb(215, 215, 220), ca), new RectangleF(r.X + p, r.Y + p + 20 * s, tw, 19 * s), sfE);
-            Texto(midia.App, fMini, A(Color.FromArgb(160, 160, 168), ca), new RectangleF(r.X + p, r.Y + p + 39 * s, tw, 17 * s), sfE);
+            if (!PilulaApp(r.X + p, r.Y + p + 47.5f * s, tw, ca))
+                Texto(midia.App, fMini, A(Color.FromArgb(160, 160, 168), ca), new RectangleF(r.X + p, r.Y + p + 39 * s, tw, 17 * s), sfE);
             Equalizador(r.Right - 16 * s - 10 * s, r.Y + 16 * s + 11 * s, 15 * s, ca);
             Pontinhos(r.Right - 16 * s - 28 * s, r.Y + 16 * s + 11 * s, ca);
             float pb = 16 * s;
@@ -2510,7 +2518,7 @@ namespace IlhaDinamica
             Texto(midia.Titulo, fTit, A(Color.White, ca), new RectangleF(tx, r.Y + p + 3 * s, tw, 21 * s), sfE);
             Texto(midia.Artista, fSub, A(Cinza, ca), new RectangleF(tx, r.Y + p + 23 * s, tw, 19 * s), sfE);
             float ey = r.Y + p + lado - 10 * s;
-            Equalizador(tx + 6 * s, ey, 13 * s, ca);
+            if (!PilulaApp(tx, ey, meio - 14 * s - tx, ca)) Equalizador(tx + 6 * s, ey, 13 * s, ca);   // a pílula de troca toma o lugar do equalizador
             Pontinhos(meio - 6 * s, ey, ca);
 
             float esq = r.X + p, larg = meio - 6 * s - esq;
@@ -2521,6 +2529,22 @@ namespace IlhaDinamica
             using (var pen = new Pen(A(Color.FromArgb(28, 255, 255, 255), ca), Math.Max(1, s)))
                 g.DrawLine(pen, meio + 8 * s, r.Y + p + 2 * s, meio + 8 * s, r.Bottom - p - 2 * s);
             Calendario(new RectangleF(meio + 20 * s, r.Y + p - 2 * s, r.Right - p - 16 * s - (meio + 20 * s), r.Height - 2 * p + 4 * s), ca);
+        }
+
+        // Mais de um app com mídia (ex.: Spotify e o YouTube no Chrome): no lugar do nome do app, uma pílula
+        // com o nome e ⇄; o clique passa para o próximo app, e a ilha fica nele. cy = centro da linha.
+        bool PilulaApp(float x, float cy, float largMax, double ca)
+        {
+            if (midia.Quantas < 2) return false;
+            float h = 18 * s, ico = 13 * s, larg = Math.Min(largMax, Medir(midia.App, fMini) + ico + 20 * s);
+            if (larg < ico + 24 * s) return false;
+            var rc = new RectangleF(Px(x), Px(cy - h / 2), Px(larg), Px(h));
+            int idx = btnR.Count; btnR.Add(rc); btnA.Add(() => midia.TrocarApp());
+            using (var b = new SolidBrush(A(hover == idx ? Color.FromArgb(64, 64, 70) : Color.FromArgb(44, 44, 48), ca)))
+            using (var pa = Pilula(rc, h / 2, false)) g.FillPath(b, pa);
+            Texto(midia.App, fMini, A(Color.FromArgb(225, 225, 230), ca), new RectangleF(rc.X + 8 * s, rc.Y, rc.Width - ico - 14 * s, h), sfE);
+            Texto("\uE8AB", fIcoP, A(Cinza, ca), new RectangleF(rc.Right - ico - 6 * s, rc.Y, ico, h), sfC);   // ⇄
+            return true;
         }
 
         // barra de tempo da música (clique ou arraste para ir a outro ponto), com os tempos embaixo
