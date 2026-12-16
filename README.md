@@ -38,7 +38,7 @@ To open the island, rest the mouse on the **top edge of the screen**, over the i
 | **Copiados** (Clipboard) | your last copied texts and images, and your screenshots. Click an item to copy it again, or drag it into any app. Also has a **Record screen** button. |
 | **Sistema** (System) | CPU, RAM, GPU usage and GPU temperature for any GPU brand, plus battery levels for Bluetooth devices and some USB receivers (off by default) |
 | **Timer** | timer and stopwatch. While running, the time shows in the closed island. |
-| **Terminal** | a tiny PowerShell prompt. Click it and type a command, then press Enter. `cd` carries over between commands, ↑/↓ browse the history, Ctrl+C stops a command, Esc closes. The button in the corner opens the folder in Windows Terminal. |
+| **Terminal** | a tiny PowerShell prompt. Click it and type a command, then press Enter. `cd` carries over between commands, ↑/↓ browse the history, Ctrl+C stops a command, Esc closes. Select output or typed text with the mouse (double-click a word, triple-click a line) and copy it with Ctrl+C or a right-click. The button in the corner continues in Windows Terminal: same folder, the island's output on top and your commands in the PowerShell history. |
 
 **Screen recording** opens the Windows 11 Snipping Tool recorder (Win+Shift+R), where you pick an area or the whole screen. When the video is saved, it appears in Copiados, ready to drag. On Windows 10, the island uses the Xbox Game Bar (Win+Alt+R) instead, which records the window in front, and it tells you so when you turn the option on.
 
