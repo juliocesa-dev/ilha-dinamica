@@ -22,7 +22,7 @@ The exe is not signed. If Windows SmartScreen warns you, click **More info → R
 
 ## What it does
 
-- **Media:** shows what is playing in Spotify, YouTube or Spotify in the browser, or any app in the Windows media controls. Open, it has the cover, the title, a seek bar and play/pause, previous/next and skip back/forward buttons (10 s and 30 s by default; right-click the open island → **Player skip buttons** to pick 5 to 60 s). When the song changes, the title slides in place and the island does not grow.
+- **Media:** shows what is playing in Spotify, YouTube or Spotify in the browser, or any app in the Windows media controls. Closed, the island stays small, with only the cover and a moving equalizer. Open, it has the cover, the title, a seek bar and play/pause, previous/next and skip back/forward buttons (10 s and 30 s by default). Right-click the open island → **Player** to pick the skip times (5 to 60 s) and the layout: **Full**, or **Half, with a calendar**, a compact player with the month's calendar beside it.
 - **Microphone and camera:** an orange dot (mic) or green dot (camera) appears while an app uses them, with a short notice naming the app.
 - **Notifications:** the island bumps and keeps a white dot until you look.
 - **Games and fullscreen:** the island slides up and hides, then slides back down when you leave.
