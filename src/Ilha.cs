@@ -657,7 +657,11 @@ namespace IlhaDinamica
 
         void Abrir()
         {
-            aberta = true; fantasma = false; naBorda = -1; saindo = -1; abertaDesde = Agora; pagina = 0; dirPag = 0; mPag.X = mPag.Alvo = 0; mPag.V = 0;
+            aberta = true; fantasma = false; naBorda = -1; saindo = -1; abertaDesde = Agora; dirPag = 0;
+            // abre de novo na seção onde estava (a primeira só se aquela foi desligada)
+            var lista = Paginas(); if (!lista.Contains(pagina)) pagina = PAgora;
+            mPag.X = mPag.Alvo = Math.Max(0, lista.IndexOf(pagina)); mPag.V = 0;
+            if (pagina == PSis) sis.Amostrar(Agora, cfg.SecUso);
             Atravessar(false);
             AtualizarAlvo();
         }
@@ -694,7 +698,7 @@ namespace IlhaDinamica
             SoltarTeclado();
             Atividade();   // acabou de usar: fica normal mais uns segundos antes de clarear
             sis.TalvezLiberar(double.MaxValue);   // fecha os contadores de GPU e devolve a memória já ao fechar
-            aberta = false; saindo = -1; pagina = 0; dirPag = 0; apertado = -1;
+            aberta = false; saindo = -1; dirPag = 0; apertado = -1;   // a seção fica guardada para a próxima abertura
             if (Agora - abertaDesde > 0.6) notif = 0;   // viu a bolinha: some
             Atravessar(true);
             Cursor = Cursors.Default;
