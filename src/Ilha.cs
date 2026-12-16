@@ -331,6 +331,9 @@ namespace IlhaDinamica
 
             var enxugar = new System.Windows.Forms.Timer { Interval = 12000 };
             enxugar.Tick += (a, b) => { enxugar.Stop(); enxugar.Dispose(); N.Enxugar(); };
+            var quieta = new System.Windows.Forms.Timer { Interval = 5000 };
+            quieta.Tick += (a, b) => TalvezEnxugar();
+            quieta.Start();
             var bat = new System.Windows.Forms.Timer { Interval = 4000 };
             bat.Tick += (a, b) => { bat.Interval = 20000; if (!escondidaJogo && cfg.SecBaterias) sis.Preaquecer(); };
             bat.Start();
@@ -1094,6 +1097,19 @@ namespace IlhaDinamica
                 N.Enxugar();
             }
             ritmo = (mov || fade) ? 1 : (eq ? 2 : 0);
+            if (mov || fade || aberta) movidaEm = t;
+        }
+
+        // Devolve ao Windows a memória que a ilha pegou para animar, depois que ela fica fechada e quieta
+        // por 15 s (de novo a cada minuto, se o equalizador continuar desenhando). Sem isso, o que ela
+        // usou numa abertura ficava contado como dela até ligar ou desligar uma seção.
+        double movidaEm, enxugadaEm = -1;
+        void TalvezEnxugar()
+        {
+            double t = Agora;
+            if (aberta || ritmo == 1 || t - movidaEm < 15) return;
+            if (enxugadaEm > movidaEm && !(ritmo == 2 && t - enxugadaEm > 60)) return;
+            N.Enxugar(); enxugadaEm = t;
         }
 
         // ---------- desenho ----------
