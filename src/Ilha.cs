@@ -6,6 +6,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Globalization;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -45,6 +46,15 @@ namespace IlhaDinamica
         bool termFocado;
         IntPtr termAntes;   // janela que estava na frente, para devolver o foco ao sair
         Font fMono; float monoW;
+        // seleção na saída (índices absolutos de Terminal.Linhas) e onde as linhas foram desenhadas
+        // a seleção é de caractere: começa em (selA, selAC) e vai até (selB, selBC), linha e coluna
+        int selA = -1, selB = -1, selAC, selBC; bool arrastandoSel, selMoveu;
+        double ultimoDuplo = -10; Point ondeDuplo;
+        int entAncora = -1, termEntDe; bool arrastandoEnt, caretOn = true; double entDuploEm = -10;
+        RectangleF termCaixaR; float termEntX; System.Windows.Forms.Timer tPisca;
+        RectangleF termSaidaR; float termTopoY, termLh, termX0; int termPrimeira, termVisiveis;
+        List<Terminal.Linha> termVis = new List<Terminal.Linha>();   // linhas desenhadas por último
+        double termCopiadoAte;
         readonly StringFormat sfMono = new StringFormat(StringFormat.GenericTypographic) { FormatFlags = StringFormatFlags.NoWrap | StringFormatFlags.MeasureTrailingSpaces, LineAlignment = StringAlignment.Center };
         int pagina, dirPag;
         readonly Crono crono = new Crono();
@@ -221,6 +231,9 @@ namespace IlhaDinamica
                 "nothing to commit, working tree clean", "> Get-Item nada",
                 "! Get-Item : Não é possível localizar o caminho 'C:\\Users\\User\\IlhaDinamica\\nada' porque ele não existe.");
             termEntrada = "ping 1.1.1.1 -n 2"; termCursor = termEntrada.Length; termFocado = true; foto("22_terminal");
+            selA = 4; selAC = 8; selB = 6; selBC = 20; foto("23_terminal_selecao");
+            selA = selB = 5; selAC = 0; selBC = 8; foto("24_terminal_palavra"); LimparSelecao();
+            termEntrada = "git commit -m \"terminal na ilha\""; termCursor = 10; entAncora = 4; foto("25_caixa_selecao"); entAncora = -1;
             termFocado = false; termEntrada = ""; termCursor = 0; term.Limpar();
             pagina = 0;
 
@@ -620,7 +633,7 @@ namespace IlhaDinamica
             else
             {
                 r.Inflate(16 * s, 16 * s);
-                if (!r.Contains(p.X, p.Y) && !menuAberto && !arrastando && !arrastandoBarra && !termFocado)
+                if (!r.Contains(p.X, p.Y) && !menuAberto && !arrastando && !arrastandoBarra && !termFocado && !arrastandoSel && !arrastandoEnt)
                 {
                     if (saindo < 0) saindo = t;
                     else if (t - saindo >= 0.25) Fechar();
@@ -709,6 +722,13 @@ namespace IlhaDinamica
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
+            if (arrastandoEnt) { int c2 = ColEntrada(e.X); if (c2 != termCursor) { termCursor = c2; Pedir(); } return; }
+            if (arrastandoSel)
+            {
+                int l, c;
+                if (PosEm(e.X, e.Y, true, out l, out c) && (l != selB || c != selBC)) { selB = l; selBC = c; selMoveu = true; Pedir(); }
+                return;
+            }
             if (arrastandoBarra) { barraFr = FracaoBarra(e.X); Pedir(); return; }
             bool sb = barraHit.Contains(e.X, e.Y);
             if (sb != sobreBarra) { sobreBarra = sb; Cursor = sb ? Cursors.Hand : Cursors.Default; Pedir(); }
@@ -740,12 +760,139 @@ namespace IlhaDinamica
             if (!aberta || e.Button != MouseButtons.Left) return;
             if (barraHit.Contains(e.X, e.Y)) { arrastandoBarra = true; barraFr = FracaoBarra(e.X); Pedir(); return; }
             for (int i = 0; i < btnR.Count; i++) if (btnR[i].Contains(e.X, e.Y)) { apertado = i; apertadoEm = e.Location; break; }
-            if (pagina == PTerm && apertado < 0) FocarTerminal();
+            if (pagina == PTerm && apertado < 0)
+            {
+                FocarTerminal();
+                AcenderCursor();
+                if (termCaixaR.Contains(e.X, e.Y) && !term.Rodando)
+                {
+                    LimparSelecao();
+                    if (Agora - entDuploEm < SystemInformation.DoubleClickTime / 1000.0) { entDuploEm = -10; entAncora = 0; termCursor = termEntrada.Length; }   // triplo: tudo
+                    else { termCursor = ColEntrada(e.X); entAncora = termCursor; arrastandoEnt = true; }
+                    Pedir();
+                    return;
+                }
+                entAncora = -1;
+                int l, c;
+                bool naSaida = PosEm(e.X, e.Y, false, out l, out c);
+                // terceiro clique logo depois do duplo: a linha inteira
+                if (naSaida && Agora - ultimoDuplo < SystemInformation.DoubleClickTime / 1000.0 &&
+                    Math.Abs(e.X - ondeDuplo.X) < 6 && Math.Abs(e.Y - ondeDuplo.Y) < 6)
+                {
+                    ultimoDuplo = -10;
+                    SelecionarLinha(l);
+                    arrastandoSel = false;
+                }
+                else
+                {
+                    selA = selB = naSaida ? l : -1; selAC = selBC = c; arrastandoSel = naSaida; selMoveu = false;
+                }
+                Pedir();
+            }
+        }
+
+        // posição (linha absoluta, coluna) do texto da saída em (x, y). presa = o mouse saiu da área
+        // arrastando: encosta na primeira/última linha e no começo/fim
+        bool PosEm(float x, float y, bool presa, out int linha, out int col)
+        {
+            linha = -1; col = 0;
+            int l = LinhaEm(y, presa);
+            if (l < 0) return false;
+            int i = l - termPrimeira;
+            if (i < 0 || i >= termVis.Count) return false;
+            var tl = termVis[i];
+            float tx = termX0 + (tl.Tipo == 2 ? monoW * 2 : 0);
+            col = (int)Math.Round((x - tx) / monoW);
+            if (presa && y < termTopoY) col = 0;
+            if (presa && y >= termTopoY + termVisiveis * termLh) col = tl.Texto.Length;
+            col = Math.Max(0, Math.Min(tl.Texto.Length, col));
+            linha = l;
+            return true;
+        }
+
+        bool TemSelecao { get { return selA >= 0 && selB >= 0 && (selA != selB || selAC != selBC); } }
+
+        void OrdemSel(out int l0, out int c0, out int l1, out int c1)
+        {
+            bool antes = selA < selB || (selA == selB && selAC <= selBC);
+            l0 = antes ? selA : selB; c0 = antes ? selAC : selBC;
+            l1 = antes ? selB : selA; c1 = antes ? selBC : selAC;
+        }
+
+        void LimparSelecao() { selA = selB = -1; selAC = selBC = 0; }
+
+        // linha inteira (com os pedaços de cima e de baixo, se ela foi quebrada)
+        void SelecionarLinha(int l)
+        {
+            int base_; var linhas = term.Copia(out base_);
+            int i = l - base_, de = i, ate = i;
+            if (i < 0 || i >= linhas.Count) return;
+            while (de > 0 && linhas[de].Continua) de--;
+            while (ate + 1 < linhas.Count && linhas[ate + 1].Continua) ate++;
+            selA = de + base_; selAC = 0; selB = ate + base_; selBC = linhas[ate].Texto.Length;
+        }
+
+        static bool Separa(char ch) { return char.IsWhiteSpace(ch) || "\"'`()[]{}<>|;,".IndexOf(ch) >= 0; }
+
+        // linha da saída do terminal na altura y (índice absoluto); presa = encosta nas pontas quando o
+        // mouse sai da área arrastando
+        int LinhaEm(float y, bool presa)
+        {
+            if (termVisiveis <= 0 || termLh <= 0) return -1;
+            if (!presa && !termSaidaR.Contains(termSaidaR.X + 1, y)) return -1;
+            int row = (int)Math.Floor((y - termTopoY) / termLh);
+            if (presa) row = Math.Max(0, Math.Min(termVisiveis - 1, row));
+            else if (row < 0 || row >= termVisiveis) return -1;
+            return termPrimeira + row;
+        }
+
+        void CopiarSelecao()
+        {
+            if (!TemSelecao) return;
+            int l0, c0, l1, c1; OrdemSel(out l0, out c0, out l1, out c1);
+            string t = term.Texto(l0, c0, l1, c1);
+            LimparSelecao();
+            CopiarTexto(t);
+            Pedir();
+        }
+
+        protected override void OnMouseDoubleClick(MouseEventArgs e)
+        {
+            base.OnMouseDoubleClick(e);
+            if (!aberta || pagina != PTerm || e.Button != MouseButtons.Left) return;
+            if (termCaixaR.Contains(e.X, e.Y))
+            {
+                // clique duplo na caixa: a palavra digitada
+                int k = ColEntrada(e.X), a = k, z = k;
+                string te = termEntrada;
+                if (a == te.Length && a > 0) a = z = a - 1;
+                while (a > 0 && !Separa(te[a - 1])) a--;
+                while (z < te.Length && !Separa(te[z])) z++;
+                if (z > a) { entAncora = a; termCursor = z; }
+                arrastandoEnt = false; entDuploEm = Agora;
+                Pedir();
+                return;
+            }
+            int l, c;
+            if (!PosEm(e.X, e.Y, false, out l, out c)) return;
+            // clique duplo: a palavra (um caminho, um número, um nome); separa em espaço e pontuação de código
+            string t = termVis[l - termPrimeira].Texto;
+            int de = Math.Min(c, t.Length), ate = de;
+            if (de < t.Length && Separa(t[de]) && (de == 0 || Separa(t[de - 1]))) return;
+            if (de == t.Length || Separa(t[de])) de = ate = Math.Max(0, de - 1);
+            while (de > 0 && !Separa(t[de - 1])) de--;
+            while (ate < t.Length && !Separa(t[ate])) ate++;
+            selA = selB = l; selAC = de; selBC = ate; arrastandoSel = false;
+            ultimoDuplo = Agora; ondeDuplo = e.Location;
+            Pedir();
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             if (!aberta) return;
+            if (arrastandoEnt) { arrastandoEnt = false; if (entAncora == termCursor) entAncora = -1; Pedir(); return; }
+            if (arrastandoSel) { arrastandoSel = false; if (!selMoveu) LimparSelecao(); Pedir(); return; }
+            if (e.Button == MouseButtons.Right && pagina == PTerm && TemSelecao) { CopiarSelecao(); return; }   // como no Terminal do Windows
             if (e.Button == MouseButtons.Right) { Menu_(); return; }
             if (e.Button != MouseButtons.Left) return;
             if (arrastandoBarra)
@@ -1493,31 +1640,109 @@ namespace IlhaDinamica
 
         protected override bool IsInputKey(Keys k) { return termFocado || base.IsInputKey(k); }
 
+        // ---- caixa de digitar: funciona como um campo de texto (cursor, seleção, copiar/recortar/colar) ----
+        // a seleção vai de entAncora até termCursor; entAncora = -1 quando não há seleção
+        bool EntSel { get { return entAncora >= 0 && entAncora != termCursor; } }
+
+        void EntIntervalo(out int a, out int z) { a = Math.Min(entAncora, termCursor); z = Math.Max(entAncora, termCursor); }
+
+        void ApagarEntSel()
+        {
+            if (!EntSel) { entAncora = -1; return; }
+            int a, z; EntIntervalo(out a, out z);
+            termEntrada = termEntrada.Remove(a, z - a); termCursor = a; entAncora = -1;
+        }
+
+        void InserirEntrada(string t)
+        {
+            ApagarEntSel();
+            termEntrada = termEntrada.Insert(termCursor, t); termCursor += t.Length; termHist = -1;
+        }
+
+        // move o cursor; com Shift estende a seleção, sem Shift ela some
+        void MoverCursor(int novo, bool shift)
+        {
+            if (shift) { if (entAncora < 0) entAncora = termCursor; }
+            else entAncora = -1;
+            termCursor = Math.Max(0, Math.Min(termEntrada.Length, novo));
+        }
+
+        void CopiarTexto(string t)
+        {
+            if (string.IsNullOrEmpty(t)) return;
+            try { Clipboard.SetText(t); } catch { return; }
+            termCopiadoAte = Agora + 1.3;
+            var tm = new System.Windows.Forms.Timer { Interval = 1400 };
+            tm.Tick += (a, b) => { tm.Stop(); tm.Dispose(); Pedir(); };
+            tm.Start();
+        }
+
+        // o cursor pisca só enquanto a ilha está com o teclado; mexer nele deixa aceso de novo
+        void AcenderCursor()
+        {
+            caretOn = true;
+            if (tPisca == null)
+            {
+                tPisca = new System.Windows.Forms.Timer { Interval = 530 };
+                tPisca.Tick += (a, b) =>
+                {
+                    if (!(termFocado && aberta && pagina == PTerm)) { tPisca.Stop(); caretOn = true; return; }
+                    caretOn = !caretOn; Pedir();
+                };
+            }
+            tPisca.Stop(); tPisca.Start();
+        }
+
+        int ColEntrada(float x)
+        {
+            int c = (int)Math.Round((x - termEntX) / monoW) + termEntDe;
+            return Math.Max(0, Math.Min(termEntrada.Length, c));
+        }
+
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
             if (!termFocado || !aberta || pagina != PTerm) return;
-            bool ctrl = e.Control, feito = true;
+            bool ctrl = e.Control, shift = e.Shift, feito = true;
             switch (e.KeyCode)
             {
                 case Keys.Enter:
                     if (term.Rodando) break;
                     term.Executar(termEntrada);
-                    termEntrada = ""; termCursor = 0; termHist = -1; termRolagem = 0;
+                    termEntrada = ""; termCursor = 0; entAncora = -1; termHist = -1; termRolagem = 0;
                     break;
-                case Keys.Escape: SoltarTeclado(); Fechar(); break;
+                case Keys.Escape:
+                    if (TemSelecao) { LimparSelecao(); break; }   // primeiro Esc tira a seleção
+                    if (EntSel) { entAncora = -1; break; }
+                    SoltarTeclado(); Fechar(); break;
                 case Keys.Back:
-                    if (termCursor > 0)
+                    if (EntSel) ApagarEntSel();
+                    else if (termCursor > 0)
                     {
                         int ini = ctrl ? InicioPalavra(termCursor) : termCursor - 1;
                         termEntrada = termEntrada.Remove(ini, termCursor - ini); termCursor = ini;
                     }
+                    entAncora = -1;
                     break;
-                case Keys.Delete: if (termCursor < termEntrada.Length) termEntrada = termEntrada.Remove(termCursor, 1); break;
-                case Keys.Left: termCursor = ctrl ? InicioPalavra(termCursor) : Math.Max(0, termCursor - 1); break;
-                case Keys.Right: termCursor = Math.Min(termEntrada.Length, termCursor + 1); break;
-                case Keys.Home: termCursor = 0; break;
-                case Keys.End: termCursor = termEntrada.Length; break;
+                case Keys.Delete:
+                    if (EntSel) ApagarEntSel();
+                    else if (termCursor < termEntrada.Length)
+                    {
+                        int fimD = ctrl ? FimPalavra(termCursor) : termCursor + 1;
+                        termEntrada = termEntrada.Remove(termCursor, fimD - termCursor);
+                    }
+                    entAncora = -1;
+                    break;
+                case Keys.Left:
+                    if (!shift && EntSel) { int a, z; EntIntervalo(out a, out z); MoverCursor(a, false); }
+                    else MoverCursor(ctrl ? InicioPalavra(termCursor) : termCursor - 1, shift);
+                    break;
+                case Keys.Right:
+                    if (!shift && EntSel) { int a, z; EntIntervalo(out a, out z); MoverCursor(z, false); }
+                    else MoverCursor(ctrl ? FimPalavra(termCursor) : termCursor + 1, shift);
+                    break;
+                case Keys.Home: MoverCursor(0, shift); break;
+                case Keys.End: MoverCursor(termEntrada.Length, shift); break;
                 case Keys.Up:
                 case Keys.Down:
                     var h = term.Historico;
@@ -1525,36 +1750,52 @@ namespace IlhaDinamica
                     if (e.KeyCode == Keys.Up) termHist = termHist < 0 ? h.Count - 1 : Math.Max(0, termHist - 1);
                     else termHist = termHist < 0 ? -1 : termHist + 1;
                     if (termHist >= h.Count) termHist = -1;
-                    termEntrada = termHist < 0 ? "" : h[termHist]; termCursor = termEntrada.Length;
+                    termEntrada = termHist < 0 ? "" : h[termHist]; termCursor = termEntrada.Length; entAncora = -1;
                     break;
                 case Keys.PageUp: termRolagem += 4; break;
                 case Keys.PageDown: termRolagem = Math.Max(0, termRolagem - 4); break;
                 case Keys.C:
                     if (!ctrl) { feito = false; break; }
-                    if (term.Rodando) term.Parar(); else { termEntrada = ""; termCursor = 0; }
+                    if (TemSelecao) CopiarSelecao();   // seleção na saída
+                    else if (EntSel) { int a, z; EntIntervalo(out a, out z); CopiarTexto(termEntrada.Substring(a, z - a)); }
+                    else if (term.Rodando) term.Parar();
+                    else { termEntrada = ""; termCursor = 0; entAncora = -1; }
                     break;
-                case Keys.L: if (ctrl) term.Limpar(); else feito = false; break;
+                case Keys.X:
+                    if (!ctrl) { feito = false; break; }
+                    if (EntSel) { int a, z; EntIntervalo(out a, out z); CopiarTexto(termEntrada.Substring(a, z - a)); ApagarEntSel(); }
+                    break;
+                case Keys.L: if (ctrl) { term.Limpar(); LimparSelecao(); } else feito = false; break;
+                case Keys.A:
+                    if (!ctrl) { feito = false; break; }
+                    if (termEntrada.Length > 0) { LimparSelecao(); entAncora = 0; termCursor = termEntrada.Length; }   // texto digitado
+                    else
+                    {
+                        int b0; var todas = term.Copia(out b0);   // caixa vazia: a saída toda
+                        if (todas.Count > 0) { selA = b0; selAC = 0; selB = b0 + todas.Count - 1; selBC = todas[todas.Count - 1].Texto.Length; }
+                    }
+                    break;
                 case Keys.V:
                     if (!ctrl) { feito = false; break; }
                     string cola = "";
                     try { cola = Clipboard.GetText(); } catch { }
                     cola = cola.Replace("\r\n", "; ").Replace("\n", "; ").Replace("\r", "").Replace("\t", " ");
-                    termEntrada = termEntrada.Insert(termCursor, cola); termCursor += cola.Length;
+                    InserirEntrada(cola);
                     break;
                 case Keys.Tab: break;
                 default: feito = false; break;
             }
-            if (feito) { e.Handled = true; e.SuppressKeyPress = true; Pedir(); }
+            if (feito) { e.Handled = true; e.SuppressKeyPress = true; AcenderCursor(); Pedir(); }
         }
 
         protected override void OnKeyPress(KeyPressEventArgs e)
         {
             base.OnKeyPress(e);
             if (!termFocado || char.IsControl(e.KeyChar)) return;
-            termEntrada = termEntrada.Insert(termCursor, e.KeyChar.ToString());
-            termCursor++;
-            termHist = -1;
+            LimparSelecao();
+            InserirEntrada(e.KeyChar.ToString());
             e.Handled = true;
+            AcenderCursor();
             Pedir();
         }
 
@@ -1565,6 +1806,13 @@ namespace IlhaDinamica
             return i;
         }
 
+        int FimPalavra(int i)
+        {
+            while (i < termEntrada.Length && termEntrada[i] == ' ') i++;
+            while (i < termEntrada.Length && termEntrada[i] != ' ') i++;
+            return i;
+        }
+
         static string PastaCurta(string p)
         {
             string casa = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -1572,15 +1820,54 @@ namespace IlhaDinamica
             return p;
         }
 
+        // "Continuar no Terminal": a ilha não tem uma sessão aberta para entregar (cada comando roda
+        // num PowerShell que já fechou), então a janela nova é montada para parecer a continuação:
+        // abre na mesma pasta, mostra no topo o que estava na ilha (só texto, nada é rodado de novo) e
+        // põe os comandos digitados na ilha no histórico do PowerShell, para a seta para cima achar.
+        // Tudo vai num arquivo temporário que a própria janela nova lê e apaga.
+        const string ScriptContinuar =
+            "try {{ $f = '{0}'; $l = @(Get-Content -LiteralPath $f -Encoding UTF8); Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue\n" +
+            "foreach ($x in $l) {{ if ($x.Length -eq 0) {{ continue }}; $t = $x.Substring(1); switch ([string]$x[0]) {{\n" +
+            "  '2' {{ Write-Host ('PS> ' + $t) -ForegroundColor DarkYellow }} '1' {{ Write-Host $t -ForegroundColor Red }} '0' {{ Write-Host $t }} }} }}\n" +
+            "if ($l.Count) {{ Write-Host '--- continuando da Ilha Dinamica ---' -ForegroundColor DarkGray }}\n" +
+            // o PSReadLine só lê o arquivo de histórico quando o prompt abre (depois deste script), então
+            // basta acrescentar no fim do arquivo; o AddToHistory dele ainda não funciona a esta altura
+            "$h = [string[]]@($l | Where-Object {{ $_.StartsWith('H') }} | ForEach-Object {{ $_.Substring(1) }})\n" +
+            "if ($h.Count) {{ Import-Module PSReadLine -ErrorAction SilentlyContinue; $p = (Get-PSReadLineOption).HistorySavePath\n" +
+            "  if ($p) {{ [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)); [IO.File]::AppendAllLines($p, $h) }} }} }} catch {{ }}";
+
         void AbrirTerminalDeVerdade()
         {
             string pasta = System.IO.Directory.Exists(term.Pasta) ? term.Pasta : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string arq = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "IlhaDinamica-terminal-" + DateTime.Now.Ticks + ".txt");
+            try
+            {
+                var sb = new StringBuilder();
+                int b0; var linhas = term.Copia(out b0);
+                for (int i = 0; i < linhas.Count; i++)
+                {
+                    if (linhas[i].Continua) continue;
+                    sb.Append((char)('0' + linhas[i].Tipo)).AppendLine(term.Texto(b0 + i, b0 + i + LinhasQuebradas(linhas, i)));
+                }
+                foreach (var c in term.TirarParaHistorico()) sb.Append('H').AppendLine(c);
+                System.IO.File.WriteAllText(arq, sb.ToString(), new UTF8Encoding(true));
+            }
+            catch { arq = null; }
+            string ps = "-NoExit -NoLogo" + (arq == null ? "" : " -EncodedCommand " +
+                Convert.ToBase64String(Encoding.Unicode.GetBytes(string.Format(ScriptContinuar, arq.Replace("'", "''")))));
             Fechar();
-            try { Process.Start(new ProcessStartInfo("wt.exe", "-d \"" + pasta.TrimEnd('\\') + "\\.\"") { UseShellExecute = true }); }
+            try { Process.Start(new ProcessStartInfo("wt.exe", "-d \"" + pasta.TrimEnd('\\') + "\\.\" powershell.exe " + ps) { UseShellExecute = true }); }
             catch
             {
-                try { Process.Start(new ProcessStartInfo("powershell.exe", "-NoLogo") { UseShellExecute = true, WorkingDirectory = pasta }); } catch { }
+                try { Process.Start(new ProcessStartInfo("powershell.exe", ps) { UseShellExecute = true, WorkingDirectory = pasta }); } catch { }
             }
+        }
+
+        static int LinhasQuebradas(List<Terminal.Linha> l, int i)
+        {
+            int n = 0;
+            while (i + n + 1 < l.Count && l[i + n + 1].Continua) n++;
+            return n;
         }
 
         // PowerShell numa caixinha: cabeçalho com a pasta, as últimas linhas da saída e a linha de digitar
@@ -1601,20 +1888,39 @@ namespace IlhaDinamica
                     c => { using (var b = new SolidBrush(A(Laranja, ca))) g.FillRectangle(b, cxPara - 4.5f * s, cy - 4.5f * s, 9 * s, 9 * s); }, ca);
                 limCab = cxPara - rb - 6 * s;
             }
-            Texto(PastaCurta(term.Pasta), fMini, A(CinzaEsc, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
+            if (Agora < termCopiadoAte) Texto("copiado", fMini, A(Verde, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
+            else Texto(PastaCurta(term.Pasta), fMini, A(CinzaEsc, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
 
             // saída
             float caixaH = 28 * s, caixaY = r.Bottom - 14 * s - caixaH;
             float topo = r.Y + 34 * s, lh = 14.5f * s;
             int cabem = Math.Max(1, (int)((caixaY - 6 * s - topo) / lh));
-            var linhas = term.Copia();
+            int baseL; var linhas = term.Copia(out baseL);
             termRolagem = Math.Max(0, Math.Min(termRolagem, linhas.Count - cabem));
             int fim = linhas.Count - termRolagem, ini = Math.Max(0, fim - cabem);
             float x0 = r.X + p;
+            int vazias = cabem - (fim - ini);
+            termTopoY = topo + vazias * lh; termLh = lh; termPrimeira = baseL + ini; termVisiveis = fim - ini; termX0 = x0;
+            termSaidaR = new RectangleF(x0, topo, dir - x0, cabem * lh);
+            termVis = linhas.GetRange(ini, fim - ini);
+            if (TemSelecao)
+            {
+                int l0, c0, l1, c1; OrdemSel(out l0, out c0, out l1, out c1);
+                using (var b = new SolidBrush(A(Color.FromArgb(90, 255, 159, 10), ca)))
+                    for (int i = Math.Max(ini, l0 - baseL); i < fim && i <= l1 - baseL; i++)
+                    {
+                        var tl = linhas[i];
+                        int a = i + baseL == l0 ? Math.Min(c0, tl.Texto.Length) : 0;
+                        int z = i + baseL == l1 ? Math.Min(c1, tl.Texto.Length) : tl.Texto.Length;
+                        float sx = x0 + (tl.Tipo == 2 ? monoW * 2 : 0);
+                        float w = (z - a) * monoW + (i + baseL < l1 ? monoW * 0.6f : 0);   // linha que continua: um tiquinho a mais, como no terminal
+                        if (w > 0) g.FillRectangle(b, sx + a * monoW, termTopoY + (i - ini) * lh, w, lh);
+                    }
+            }
             if (linhas.Count == 0)
             {
                 Texto("rode qualquer comando do PowerShell aqui", fMini, A(CinzaEsc, ca), new RectangleF(x0, topo + 4 * s, dir - x0, 18 * s), sfE);
-                Texto("Enter roda  ·  ↑ ↓ histórico  ·  Ctrl+C cancela  ·  Esc fecha", fMini, A(Color.FromArgb(90, 90, 96), ca), new RectangleF(x0, topo + 24 * s, dir - x0, 18 * s), sfE);
+                Texto("Enter roda  ·  ↑ ↓ histórico  ·  arraste e Ctrl+C copia  ·  Esc fecha", fMini, A(Color.FromArgb(90, 90, 96), ca), new RectangleF(x0, topo + 24 * s, dir - x0, 18 * s), sfE);
             }
             for (int i = ini; i < fim; i++)
             {
@@ -1633,6 +1939,7 @@ namespace IlhaDinamica
 
             // linha de digitar
             var caixa = new RectangleF(Px(x0), Px(caixaY), Px(dir - x0), Px(caixaH));
+            termCaixaR = caixa;
             using (var b = new SolidBrush(A(Color.FromArgb(26, 26, 29), ca)))
             using (var pa = Pilula(caixa, 9 * s, false)) g.FillPath(b, pa);
             if (termFocado)
@@ -1648,11 +1955,24 @@ namespace IlhaDinamica
                 Texto("clique para digitar", fMini, A(CinzaEsc, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfE);
             else
             {
+                // janela do texto que aparece: só anda quando o cursor sai dela
                 int vis = Math.Max(5, (int)(larg / monoW) - 1);
-                int de = Math.Max(0, termCursor - vis);
+                if (termCursor < termEntDe) termEntDe = termCursor;
+                if (termCursor > termEntDe + vis) termEntDe = termCursor - vis;
+                termEntDe = Math.Max(0, Math.Min(termEntDe, Math.Max(0, termEntrada.Length - vis)));
+                int de = termEntDe;
+                termEntX = tx;
+                if (EntSel)
+                {
+                    int a, z; EntIntervalo(out a, out z);
+                    a = Math.Max(a, de); z = Math.Min(z, de + vis);
+                    if (z > a)
+                        using (var b = new SolidBrush(A(Color.FromArgb(110, 255, 159, 10), ca)))
+                            g.FillRectangle(b, tx + (a - de) * monoW, caixa.Y + 5 * s, (z - a) * monoW, caixa.Height - 10 * s);
+                }
                 string parte = termEntrada.Substring(de, Math.Min(vis, termEntrada.Length - de));
                 Texto(parte, fMono, A(Color.White, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfMono);
-                if (termFocado)
+                if (termFocado && caretOn)
                     using (var b = new SolidBrush(A(Laranja, ca)))
                         g.FillRectangle(b, Px(tx + (termCursor - de) * monoW), caixa.Y + 7 * s, Math.Max(1, 1.5f * s), caixa.Height - 14 * s);
             }
