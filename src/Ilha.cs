@@ -1146,6 +1146,14 @@ namespace IlhaDinamica
                     if (ca > 0)
                     {
                         g.SetClip(path);
+                        // ao abrir (ou chegar um aviso), o conteúdo cresce de 95% a 100% enquanto aparece,
+                        // a partir do topo da ilha, em vez de só surgir
+                        bool cresce = ca < 1 && fadeAtraso > 0 && (modo == Modo.Aberta || modo == Modo.Aviso);
+                        if (cresce)
+                        {
+                            float k = (float)(0.95 + 0.05 * ca), ox = r.X + r.Width / 2, oy = r.Y;
+                            g.TranslateTransform(ox, oy); g.ScaleTransform(k, k); g.TranslateTransform(-ox, -oy);
+                        }
                         switch (modo)
                         {
                             case Modo.Parada: Pontinhos(r.Right - 14 * s, r.Y + r.Height / 2, ca); break;
@@ -1154,6 +1162,7 @@ namespace IlhaDinamica
                             case Modo.Aviso: DesenharAviso(r, ca); break;
                             case Modo.Aberta: DesenharAberta(r, ca); break;
                         }
+                        if (cresce) g.ResetTransform();
                         g.ResetClip();
                     }
                 }
