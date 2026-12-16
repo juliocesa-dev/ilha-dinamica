@@ -13,10 +13,17 @@ namespace IlhaDinamica
     {
         public const int MaxLinhas = 300;
 
-        public sealed class Linha { public string Texto; public int Tipo; }   // 0 saída, 1 erro, 2 comando digitado
+        // Tipo: 0 saída, 1 erro, 2 comando digitado. Continua: pedaço de uma linha comprida que foi
+        // quebrada na largura da ilha (ao copiar, junta de volta sem a quebra).
+        public sealed class Linha { public string Texto; public int Tipo; public bool Continua; }
 
         public readonly List<Linha> Linhas = new List<Linha>();
         public readonly List<string> Historico = new List<string>();
+        // comandos ainda não gravados no histórico do PowerShell (vão no "Abrir no Terminal")
+        public readonly List<string> ParaHistorico = new List<string>();
+        // quantas linhas já saíram do começo da lista (o índice "absoluto" de uma linha é Base + i,
+        // e não muda quando as antigas são descartadas; a seleção usa esse índice)
+        public int Base;
         public string Pasta = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         public int Colunas = 60;
         public event Action Mudou;
@@ -49,10 +56,11 @@ namespace IlhaDinamica
             if (Historico.Count == 0 || Historico[Historico.Count - 1] != cmd) Historico.Add(cmd);
             if (Historico.Count > 50) Historico.RemoveAt(0);
             string baixo = cmd.ToLowerInvariant();
-            if (baixo == "cls" || baixo == "clear" || baixo == "clear-host") { lock (trava) Linhas.Clear(); Avisar(); return; }
+            if (baixo == "cls" || baixo == "clear" || baixo == "clear-host") { Limpar(); return; }
             if (baixo == "exit") return;
 
             Adicionar(cmd, 2);
+            lock (trava) { ParaHistorico.Add(cmd); if (ParaHistorico.Count > 200) ParaHistorico.RemoveAt(0); }
             try
             {
                 var enc = Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
@@ -114,9 +122,47 @@ namespace IlhaDinamica
             Adicionar("^C", 1);
         }
 
-        public void Limpar() { lock (trava) Linhas.Clear(); Avisar(); }
+        public void Limpar() { lock (trava) { Base += Linhas.Count; Linhas.Clear(); } Avisar(); }
 
-        public List<Linha> Copia() { lock (trava) return new List<Linha>(Linhas); }
+        public List<Linha> Copia(out int base_) { lock (trava) { base_ = Base; return new List<Linha>(Linhas); } }
+
+        public List<string> TirarParaHistorico() { lock (trava) { var l = new List<string>(ParaHistorico); ParaHistorico.Clear(); return l; } }
+
+        // texto entre duas posições (linha absoluta, coluna), do jeito que o terminal faz: a primeira
+        // linha a partir da coluna, a última até a coluna, as do meio inteiras; pedaços de uma linha
+        // quebrada voltam emendados, sem a quebra
+        public string Texto(int l0, int c0, int l1, int c1)
+        {
+            var sb = new StringBuilder();
+            lock (trava)
+            {
+                for (int a = Math.Max(l0, Base); a <= l1 && a - Base < Linhas.Count; a++)
+                {
+                    var l = Linhas[a - Base];
+                    int de = a == l0 ? Math.Max(0, Math.Min(c0, l.Texto.Length)) : 0;
+                    int ate = a == l1 ? Math.Max(de, Math.Min(c1, l.Texto.Length)) : l.Texto.Length;
+                    if (a > l0 && !l.Continua) sb.Append("\r\n");
+                    sb.Append(l.Texto, de, ate - de);
+                }
+            }
+            return sb.ToString();
+        }
+
+        // texto das linhas [de, ate] (índices absolutos), com as linhas quebradas emendadas de volta
+        public string Texto(int de, int ate)
+        {
+            var sb = new StringBuilder();
+            lock (trava)
+            {
+                for (int a = Math.Max(de, Base); a <= ate && a - Base < Linhas.Count; a++)
+                {
+                    var l = Linhas[a - Base];
+                    if (sb.Length > 0 && !l.Continua) sb.Append("\r\n");
+                    sb.Append(l.Texto);
+                }
+            }
+            return sb.ToString();
+        }
 
         public void Simular(string pasta, params string[] linhas)
         {
@@ -134,12 +180,14 @@ namespace IlhaDinamica
                 if (t.Length == 0 && (Linhas.Count == 0 || Linhas[Linhas.Count - 1].Tipo == 2 || Linhas[Linhas.Count - 1].Texto.Length == 0)) return;
                 // quebra o que passar da largura (programas que não respeitam a largura pedida)
                 int col = Math.Max(20, Colunas);
+                bool continua = false;
                 do
                 {
-                    Linhas.Add(new Linha { Texto = t.Length > col ? t.Substring(0, col) : t, Tipo = tipo });
+                    Linhas.Add(new Linha { Texto = t.Length > col ? t.Substring(0, col) : t, Tipo = tipo, Continua = continua });
                     t = t.Length > col ? t.Substring(col) : "";
+                    continua = true;
                 } while (t.Length > 0);
-                if (Linhas.Count > MaxLinhas) Linhas.RemoveRange(0, Linhas.Count - MaxLinhas);
+                if (Linhas.Count > MaxLinhas) { int sai = Linhas.Count - MaxLinhas; Linhas.RemoveRange(0, sai); Base += sai; }
             }
             Avisar();
         }
