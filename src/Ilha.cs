@@ -82,7 +82,7 @@ namespace IlhaDinamica
         readonly StringFormat sfE = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Center };
         readonly StringFormat sfD = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
         readonly StringFormat sfC = new StringFormat(StringFormatFlags.NoWrap) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        readonly StringFormat sfM = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, LineAlignment = StringAlignment.Near };
+        readonly StringFormat sfM = new StringFormat(StringFormatFlags.LineLimit) { Trimming = StringTrimming.EllipsisWord, LineAlignment = StringAlignment.Near };   // só linhas inteiras, a última com "…"
         Font fAnel, fCard, fIcoM;
 
         Modo modo = Modo.Parada; double modoDesde;
@@ -213,6 +213,7 @@ namespace IlhaDinamica
             cfg.Gravar = true;
             copiados.Itens.Insert(0, new ItemCopiado { Video = true, Base = Copiados.Miniatura(print, 160) });
             foto("11_secao_copiados");
+            cfg.Estilo = 1; foto("11b_copiados_colada"); cfg.Estilo = 0;
             pagina = PSis; sis.Cpu = 12; sis.Ram = 48; sis.Gpu = 31; sis.GpuTemp = 52; sis.BateriasLidas = true; foto("12_secao_sistema_sem_bateria");
             sis.Baterias = new List<Bateria> { new Bateria { Nome = "WH-1000XM5", Pct = 80, Glifo = "\uE7F6" }, new Bateria { Nome = "Controle Xbox", Pct = 15, Glifo = "\uE7FC" } };
             foto("13_secao_sistema");
@@ -220,7 +221,9 @@ namespace IlhaDinamica
             cfg.SecUso = false; foto("13b_so_baterias"); cfg.SecUso = true;
             pagina = PTimer; foto("14_timer_vazio");
             crono.Somar(TimeSpan.FromMinutes(5)); crono.TimerPlayPausa(); foto("15_timer_andando");
+            cfg.Estilo = 1; foto("15b_timer_colada"); cfg.Estilo = 0;
             crono.ModoTimer = false; crono.CronoPlayPausa(); foto("16_cronometro");
+            cfg.Estilo = 1; foto("16b_cronometro_colada"); cfg.Estilo = 0;
             pagina = PAgora; aberta = false; foto("17_compacta_timer");
             crono.TimerZerar(); crono.CronoZerar(); crono.ModoTimer = true;
             notif = 1; foto("18_compacta_tocando_ponto"); notif = 0;
@@ -236,13 +239,14 @@ namespace IlhaDinamica
             cfg.PlayerAberto = 1; foto("20b_player_dividido"); cfg.PlayerAberto = 2; foto("20d_capa_fundo_quebras"); cfg.PlayerAberto = playerAntes;
             midia.Simular("Blinding Lights", "The Weeknd", "Spotify", capa, Color.FromArgb(255, 110, 160), true, 200, 71);
             cfg.PlayerAberto = 1; foto("20c_player_dividido");
+            cfg.Estilo = 1; foto("20c_player_dividido_colada"); cfg.Estilo = 0;
             cfg.PlayerAberto = 2; foto("20e_capa_fundo"); conteudo = 0.5; foto("20f_capa_fundo_abrindo"); conteudo = 1;
             cfg.PlayerAberto = 0; foto("20g_player_inteiro"); cfg.PlayerAberto = playerAntes;
             pagina = PTerm; aberta = true; foto("21_terminal_vazio");
             term.Simular(@"C:\Users\User\IlhaDinamica", "> git status", "On branch main", "Your branch is up to date with 'origin/main'.", "",
                 "nothing to commit, working tree clean", "> Get-Item nada",
                 "! Get-Item : Não é possível localizar o caminho 'C:\\Users\\User\\IlhaDinamica\\nada' porque ele não existe.");
-            termEntrada = "ping 1.1.1.1 -n 2"; termCursor = termEntrada.Length; termFocado = true; foto("22_terminal");
+            termEntrada = "ping 1.1.1.1 -n 2"; termCursor = termEntrada.Length; termFocado = true; foto("22_terminal"); int est22 = cfg.Estilo; cfg.Estilo = 1; foto("22b_terminal_colada"); cfg.Estilo = 0; foto("22c_terminal_flutuante"); cfg.Estilo = est22;
             selA = 4; selAC = 8; selB = 6; selBC = 20; foto("23_terminal_selecao");
             selA = selB = 5; selAC = 0; selBC = 8; foto("24_terminal_palavra"); LimparSelecao();
             termEntrada = "git commit -m \"terminal na ilha\""; termCursor = 10; entAncora = 4; foto("25_caixa_selecao"); entAncora = -1;
@@ -1784,20 +1788,25 @@ namespace IlhaDinamica
             return t.Length > 140 ? t.Substring(0, 140) : t;
         }
 
+        // Cabeçalho das seções (Copiados, Sistema): título numa faixa de 22 px a 14 px do topo, com 16 px
+        // de margem dos lados, a mesma do player. Os cards seguem a regra das curvas paralelas do player:
+        // curva do card = curva da ilha (34) - margem (16) = 18, e a mesma margem de 16 embaixo.
+        RectangleF Cabecalho(RectangleF r, float largura) { return new RectangleF(r.X + 16 * s, r.Y + 14 * s, largura, 22 * s); }
+
         void DesenharCopiados(RectangleF r, double ca)
         {
             float p = 16 * s;
-            Texto(L.T("Copiados", "Clipboard"), fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 11 * s, 200 * s, 21 * s), sfE);
+            Texto(L.T("Copiados", "Clipboard"), fTit, A(Color.White, ca), Cabecalho(r, 200 * s), sfE);
             BotaoGravar(r, ca);
             var itens = copiados.Itens;
             if (itens.Count == 0)
             {
-                Texto(L.T("Copie um texto ou tire um print (Win+Shift+S)", "Copy some text or take a screenshot (Win+Shift+S)"), fSub, A(Cinza, ca), new RectangleF(r.X + p, r.Y + 40 * s, r.Width - 2 * p - 10 * s, 40 * s), sfC);
+                Texto(L.T("Copie um texto ou tire um print (Win+Shift+S)", "Copy some text or take a screenshot (Win+Shift+S)"), fSub, A(Cinza, ca), new RectangleF(r.X + p, r.Y + 40 * s, r.Width - 2 * p - 10 * s, r.Height - 40 * s - p), sfC);
                 return;
             }
             if (!(cfg.Gravar && tipoGravador != Gravador.Nenhum))
-                Texto(L.T("clique copia · arraste para soltar", "click to copy · drag to drop"), fMini, A(CinzaEsc, ca), new RectangleF(r.X, r.Y + 11 * s, r.Width - p - 10 * s, 21 * s), sfD);
-            float lado = 64 * s, gap = (r.Width - 2 * p - 10 * s - 5 * lado) / 4f, y = r.Y + 44 * s;
+                Texto(L.T("clique copia · arraste para soltar", "click to copy · drag to drop"), fMini, A(CinzaEsc, ca), new RectangleF(r.X, r.Y + 14 * s, r.Width - p - 10 * s, 22 * s), sfD);
+            float lado = 64 * s, gap = (r.Width - 2 * p - 10 * s - 5 * lado) / 4f, y = r.Bottom - p - lado, rc0 = 18 * s;
             for (int i = 0; i < Math.Min(5, itens.Count); i++)
             {
                 var it = itens[i];
@@ -1806,13 +1815,13 @@ namespace IlhaDinamica
                 btnR.Add(rc);
                 btnA.Add(() => { copiados.Copiar(it); it.CopiadoAte = Agora + 0.9; });
                 btnItem[idx] = it;
-                using (var pa = Pilula(rc, 12 * s, false))
+                using (var pa = Pilula(rc, rc0, false))
                 {
                     if ((it.Imagem || it.Video) && it.Base != null)
                     {
-                        int px = (int)rc.Width, chave = px * 1000 + (int)(12 * s);
+                        int px = (int)rc.Width, chave = px * 1000 + (int)rc0;
                         Bitmap b;
-                        if (!it.Cache.TryGetValue(chave, out b)) { b = Recortar(it.Base, px, 12 * s); it.Cache[chave] = b; }
+                        if (!it.Cache.TryGetValue(chave, out b)) { b = Recortar(it.Base, px, rc0); it.Cache[chave] = b; }
                         Imagem(b, (int)rc.X, (int)rc.Y, ca);
                         if (it.Video) SeloVideo(rc, ca);
                     }
@@ -1824,7 +1833,7 @@ namespace IlhaDinamica
                     else
                     {
                         using (var b = new SolidBrush(A(Color.FromArgb(30, 30, 33), ca))) g.FillPath(b, pa);
-                        var tr = rc; tr.Inflate(-6 * s, -5 * s);
+                        var tr = rc; tr.Inflate(-8 * s, -7 * s);   // longe das curvas maiores
                         Texto(Resumo(it.Texto ?? ""), fCard, A(Color.FromArgb(222, 222, 228), ca), tr, sfM);
                     }
                     if (hover == idx) using (var pen = new Pen(A(Color.FromArgb(120, 255, 255, 255), ca), 1.5f * s)) g.DrawPath(pen, pa);
@@ -1850,7 +1859,7 @@ namespace IlhaDinamica
             if (!cfg.Gravar || tipoGravador == Gravador.Nenhum) return;
             string rot = gravandoBarra ? L.T("Parar gravação", "Stop recording") : L.T("Gravar tela", "Record screen");
             float bw = Medir(rot, fMini) + 34 * s, bh = 24 * s;
-            var rc = new RectangleF(Px(r.Right - 26 * s - bw), Px(r.Y + 9 * s), Px(bw), Px(bh));
+            var rc = new RectangleF(Px(r.Right - 26 * s - bw), Px(r.Y + 13 * s), Px(bw), Px(bh));   // centro na linha do título
             int idx = btnR.Count; btnR.Add(rc); btnA.Add(IniciarGravacao);
             using (var b = new SolidBrush(A(hover == idx ? Color.FromArgb(52, 52, 56) : Color.FromArgb(36, 36, 40), ca)))
             using (var pa = Pilula(rc, bh / 2, false)) g.FillPath(b, pa);
@@ -1879,7 +1888,7 @@ namespace IlhaDinamica
         void DesenharSistema(RectangleF r, double ca)
         {
             float p = 16 * s;
-            Texto(cfg.SecUso ? L.T("Sistema", "System") : L.T("Baterias", "Batteries"), fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 11 * s, 200 * s, 21 * s), sfE);
+            Texto(cfg.SecUso ? L.T("Sistema", "System") : L.T("Baterias", "Batteries"), fTit, A(Color.White, ca), Cabecalho(r, 200 * s), sfE);
             float y = r.Y + 42 * s;
             if (cfg.SecUso)
             {
@@ -2207,10 +2216,11 @@ namespace IlhaDinamica
         void DesenharTerminal(RectangleF r, double ca)
         {
             float p = 16 * s, dir = r.Right - 26 * s;
-            // cabeçalho
-            Texto("PowerShell", fMini, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 9 * s, 80 * s, 20 * s), sfE);
-            float px = r.X + p + Medir("PowerShell", fMini) + 8 * s;
-            float rb = 12 * s, cxAbrir = dir - rb, cy = r.Y + 19 * s;
+            // cabeçalho: mesmo lugar e tamanho do título das outras seções
+            var cab = Cabecalho(r, 120 * s);
+            Texto("PowerShell", fTit, A(Color.White, ca), cab, sfE);
+            float px = r.X + p + Medir("PowerShell", fTit) + 8 * s;
+            float rb = 12 * s, cxAbrir = dir - rb, cy = cab.Y + cab.Height / 2;
             Botao(new RectangleF(cxAbrir - rb, cy - rb, rb * 2, rb * 2), AbrirTerminalDeVerdade, true,
                 c => Texto("\uE8A7", fIco, A(Cinza, ca), new RectangleF(cxAbrir - rb, cy - rb, rb * 2, rb * 2), sfC), ca);
             float limCab = cxAbrir - rb - 6 * s;
@@ -2221,12 +2231,14 @@ namespace IlhaDinamica
                     c => { using (var b = new SolidBrush(A(Laranja, ca))) g.FillRectangle(b, cxPara - 4.5f * s, cy - 4.5f * s, 9 * s, 9 * s); }, ca);
                 limCab = cxPara - rb - 6 * s;
             }
-            if (Agora < termCopiadoAte) Texto(L.T("copiado", "copied"), fMini, A(Verde, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
-            else Texto(PastaCurta(term.Pasta), fMini, A(CinzaEsc, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
+            var linhaCab = new RectangleF(px, cab.Y + 1 * s, limCab - px, cab.Height);   // fonte menor: um tico para baixo, na mesma linha de base
+            if (Agora < termCopiadoAte) Texto(L.T("copiado", "copied"), fMini, A(Verde, ca), linhaCab, sfE);
+            else Texto(PastaCurta(term.Pasta), fMini, A(CinzaEsc, ca), linhaCab, sfE);
 
             // saída
-            float caixaH = 28 * s, caixaY = r.Bottom - 14 * s - caixaH;
-            float topo = r.Y + 34 * s, lh = 14.5f * s;
+            // caixa de digitar em pílula, como a própria ilha, com a margem de 16 embaixo
+            float caixaH = 32 * s, caixaY = r.Bottom - p - caixaH;
+            float topo = r.Y + 44 * s, lh = 14.5f * s;
             int cabem = Math.Max(1, (int)((caixaY - 6 * s - topo) / lh));
             int baseL; var linhas = term.Copia(out baseL);
             termRolagem = Math.Max(0, Math.Min(termRolagem, linhas.Count - cabem));
@@ -2274,14 +2286,14 @@ namespace IlhaDinamica
             var caixa = new RectangleF(Px(x0), Px(caixaY), Px(dir - x0), Px(caixaH));
             termCaixaR = caixa;
             using (var b = new SolidBrush(A(Color.FromArgb(26, 26, 29), ca)))
-            using (var pa = Pilula(caixa, 9 * s, false)) g.FillPath(b, pa);
+            using (var pa = Pilula(caixa, caixa.Height / 2, false)) g.FillPath(b, pa);
             if (termFocado)
                 using (var pen = new Pen(A(Color.FromArgb(110, 255, 159, 10), ca), 1f * s))
-                using (var pa = Pilula(caixa, 9 * s, false)) g.DrawPath(pen, pa);
-            float tx = caixa.X + 10 * s;
+                using (var pa = Pilula(caixa, caixa.Height / 2, false)) g.DrawPath(pen, pa);
+            float tx = caixa.X + 14 * s;
             Texto("›", fMono, A(term.Rodando ? CinzaEsc : Laranja, ca), new RectangleF(tx, caixa.Y, 12 * s, caixa.Height), sfMono);
             tx += monoW * 2;
-            float larg = caixa.Right - 10 * s - tx;
+            float larg = caixa.Right - 14 * s - tx;
             if (term.Rodando)
                 Texto(L.T("rodando…  Ctrl+C para parar", "running…  Ctrl+C to stop"), fMini, A(CinzaEsc, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfE);
             else if (termEntrada.Length == 0 && !termFocado)
@@ -2314,8 +2326,9 @@ namespace IlhaDinamica
         void DesenharTimer(RectangleF r, double ca)
         {
             float p = 16 * s;
-            float x = Aba("Timer", crono.ModoTimer, r.X + p - 6 * s, r.Y + 10 * s, () => { crono.ModoTimer = true; AtualizarAlvo(); }, ca);
-            Aba(L.T("Cronômetro", "Stopwatch"), !crono.ModoTimer, x + 2 * s, r.Y + 10 * s, () => { crono.ModoTimer = false; AtualizarAlvo(); }, ca);
+            // abas na linha do cabeçalho, a partir da margem de 16 (longe da curva do canto na ilha flutuante)
+            float x = Aba("Timer", crono.ModoTimer, r.X + p, r.Y + 13 * s, () => { crono.ModoTimer = true; AtualizarAlvo(); }, ca);
+            Aba(L.T("Cronômetro", "Stopwatch"), !crono.ModoTimer, x + 2 * s, r.Y + 13 * s, () => { crono.ModoTimer = false; AtualizarAlvo(); }, ca);
 
             bool timer = crono.ModoTimer;
             bool andando = timer ? crono.TimerAndando : crono.CronoAndando;
@@ -2324,10 +2337,12 @@ namespace IlhaDinamica
             if (timer) txt = TempoTimer(crono.Restante);
             else { var d = crono.Decorrido; txt = Tempo(d) + "," + (d.Milliseconds / 100); }
             Color cor = andando ? Laranja : (usado ? Color.White : CinzaEsc);
-            Texto(txt, fRel, A(cor, ca), new RectangleF(r.X + p - 2 * s, r.Y + 42 * s, 220 * s, 48 * s), sfE);
+            // tempo e botões redondos no meio do espaço entre o cabeçalho e o fundo (ou os botões de somar)
+            float cy = r.Y + 67 * s, rb = 21 * s;
+            Texto(txt, fRel, A(cor, ca), new RectangleF(r.X + p - 2 * s, cy - 24 * s, 220 * s, 48 * s), sfE);
 
             // play/pausa (laranja) e zerar (cinza), como no relógio do iPhone
-            float cy = r.Y + 66 * s, rb = 21 * s, cxPlay = r.Right - 26 * s - rb, cxZerar = cxPlay - rb * 2 - 12 * s;
+            float cxPlay = r.Right - 26 * s - rb, cxZerar = cxPlay - rb * 2 - 12 * s;
             BotaoRedondo(cxZerar, cy, rb, Color.FromArgb(44, 44, 48), usado || andando,
                 () => { if (timer) crono.TimerZerar(); else crono.CronoZerar(); AtualizarAlvo(); },
                 c => Texto(timer ? GFechar : GZerar, fIco, c, new RectangleF(cxZerar - rb, cy - rb, rb * 2, rb * 2), sfC), ca);
@@ -2344,7 +2359,7 @@ namespace IlhaDinamica
             // somar tempo ao timer (funciona também com ele andando)
             string[] rot = { "+30 s", "+1 min", "+5 min", "+15 min" };
             double[] seg = { 30, 60, 300, 900 };
-            float y = r.Y + 102 * s, h = 26 * s, gap = 8 * s, larg = r.Right - 26 * s - (r.X + p), w = (larg - gap * 3) / 4;
+            float h = 26 * s, y = r.Bottom - p - h, gap = 8 * s, larg = r.Right - 26 * s - (r.X + p), w = (larg - gap * 3) / 4;
             for (int i = 0; i < 4; i++)
             {
                 var rc = new RectangleF(Px(r.X + p + i * (w + gap)), Px(y), Px(w), Px(h));
