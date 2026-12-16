@@ -102,8 +102,8 @@ namespace IlhaDinamica
         {
             bool jaTem = File.Exists(ExeInstalado);
             string msg = jaTem
-                ? "Atualizar a Ilha Dinâmica para esta versão?"
-                : "Instalar a Ilha Dinâmica?\n\nEla fica no topo da tela, mostra o que está tocando, o microfone e a câmera em uso e as notificações novas, some sozinha nos jogos em tela cheia e inicia junto com o Windows.\n\nPara abrir a ilha, encoste o mouse na borda de cima da tela, em cima dela. Com a ilha aberta, o botão direito abre as opções.";
+                ? L.T("Atualizar a Ilha Dinâmica para esta versão?", "Update Ilha Dinâmica to this version?")
+                : L.T("Instalar a Ilha Dinâmica?\n\nEla fica no topo da tela, mostra o que está tocando, o microfone e a câmera em uso e as notificações novas, some sozinha nos jogos em tela cheia e inicia junto com o Windows.\n\nPara abrir a ilha, encoste o mouse na borda de cima da tela, em cima dela. Com a ilha aberta, o botão direito abre as opções.", "Install Ilha Dinâmica?\n\nIt sits at the top of the screen and shows what's playing, the microphone and camera in use and new notifications. It hides by itself in fullscreen games and starts with Windows.\n\nTo open the island, rest the mouse on the top edge of the screen, over it. With the island open, right-click for options.");
             if (!silencioso && MessageBox.Show(msg, NomeBonito, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
             try
             {
@@ -135,14 +135,14 @@ namespace IlhaDinamica
             }
             catch (Exception e)
             {
-                MessageBox.Show("Não deu para instalar:\n" + e.Message, NomeBonito, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(L.T("Não deu para instalar:\n", "Couldn't install:\n") + e.Message, NomeBonito, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
         }
 
         static void Desinstalar(bool silencioso)
         {
             if (!silencioso &&
-                MessageBox.Show("Desinstalar a Ilha Dinâmica?", NomeBonito, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
+                MessageBox.Show(L.T("Desinstalar a Ilha Dinâmica?", "Uninstall Ilha Dinâmica?"), NomeBonito, MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK)
                 return;
             FecharAberta();
             Config.MarcarInicio(ExeInstalado, false);
@@ -155,7 +155,7 @@ namespace IlhaDinamica
                 { CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, UseShellExecute = false });
             }
             catch { }
-            if (!silencioso) MessageBox.Show("A Ilha Dinâmica foi removida.", NomeBonito, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            if (!silencioso) MessageBox.Show(L.T("A Ilha Dinâmica foi removida.", "Ilha Dinâmica was removed."), NomeBonito, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
     }
 }

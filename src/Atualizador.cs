@@ -41,10 +41,10 @@ namespace IlhaDinamica
                     using (var resp = req.GetResponse())
                     using (var sr = new StreamReader(resp.GetResponseStream())) json = sr.ReadToEnd();
                     var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
-                    if (!m.Success) throw new Exception("o GitHub não respondeu com uma versão");
+                    if (!m.Success) throw new Exception(L.T("o GitHub não respondeu com uma versão", "GitHub did not return a version"));
                     r.Tag = m.Groups[1].Value;
                     Version v;
-                    if (!Version.TryParse(r.Tag.TrimStart('v', 'V'), out v)) throw new Exception("versão inválida: " + r.Tag);
+                    if (!Version.TryParse(r.Tag.TrimStart('v', 'V'), out v)) throw new Exception(L.T("versão inválida: ", "invalid version: ") + r.Tag);
                     if (v > Atual) r.Nova = v;
                 }
                 catch (Exception e) { r.Erro = Mensagem(e); }
@@ -75,7 +75,7 @@ namespace IlhaDinamica
                         !string.Equals(info.ProductName, Program.NomeBonito, StringComparison.Ordinal))
                     {
                         try { File.Delete(exe); } catch { }
-                        throw new Exception("o arquivo baixado não é a versão " + r.Tag);
+                        throw new Exception(L.T("o arquivo baixado não é a versão ", "the downloaded file is not version ") + r.Tag);
                     }
                     Process.Start(new ProcessStartInfo(exe, "--silencioso --atualizada") { UseShellExecute = false });
                 }
@@ -93,9 +93,9 @@ namespace IlhaDinamica
         static string Mensagem(Exception e)
         {
             var w = e as WebException;
-            if (w != null && w.Status != WebExceptionStatus.ProtocolError) return "sem conexão com o GitHub";
+            if (w != null && w.Status != WebExceptionStatus.ProtocolError) return L.T("sem conexão com o GitHub", "can't reach GitHub");
             var http = w == null ? null : w.Response as HttpWebResponse;
-            if (http != null && (int)http.StatusCode == 403) return "o GitHub limitou as consultas, tente daqui a pouco";
+            if (http != null && (int)http.StatusCode == 403) return L.T("o GitHub limitou as consultas, tente daqui a pouco", "GitHub is limiting requests, try again soon");
             return e.Message;
         }
     }

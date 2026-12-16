@@ -103,7 +103,7 @@ namespace IlhaDinamica
             catch (Exception e)
             {
                 lock (trava) proc = null;
-                Adicionar("não deu para abrir o PowerShell: " + e.Message, 1);
+                Adicionar(L.T("não deu para abrir o PowerShell: ", "couldn't start PowerShell: ") + e.Message, 1);
             }
             Avisar();
         }

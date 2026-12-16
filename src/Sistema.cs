@@ -215,7 +215,7 @@ namespace IlhaDinamica
                 {
                     var ps = SystemInformation.PowerStatus;
                     if (ps.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery && ps.BatteryLifePercent <= 1f)
-                        r.Insert(0, new Bateria { Nome = "Este PC", Glifo = "", Pct = (int)Math.Round(ps.BatteryLifePercent * 100) });
+                        r.Insert(0, new Bateria { Nome = L.T("Este PC", "This PC"), Glifo = "", Pct = (int)Math.Round(ps.BatteryLifePercent * 100) });
                 }
                 catch { }
                 ctx.Post(__ =>
@@ -257,7 +257,7 @@ namespace IlhaDinamica
                     if (!N.SetupDiGetDeviceProperty(set, ref d, ref kBat, out tipo, buf, (uint)buf.Length, out req, 0) || req < 1) continue;
                     int pct = buf[0];
                     if (pct > 100) continue;
-                    string nome = Texto(set, ref d, ref kNome, buf) ?? Texto(set, ref d, ref kDesc, buf) ?? "Dispositivo";
+                    string nome = Texto(set, ref d, ref kNome, buf) ?? Texto(set, ref d, ref kDesc, buf) ?? L.T("Dispositivo", "Device");
                     if (r.Exists(b => b.Nome == nome)) continue;
                     r.Add(new Bateria { Nome = nome, Pct = pct, Glifo = GlifoDe(nome) });
                 }

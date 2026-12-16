@@ -36,7 +36,7 @@ namespace IlhaDinamica
 
         // seções da ilha aberta, trocadas com a rodinha do mouse:
         // agora (mídia ou relógio), copiados e prints, sistema e baterias, timer. Cada uma (menos
-        // a primeira) pode ser desligada no menu "Seções"; desligada, não gasta nada.
+        // a primeira) pode ser desligada no menu L.T("Seções", "Sections"); desligada, não gasta nada.
         const int PAgora = 0, PCop = 1, PSis = 2, PTimer = 3, PTerm = 4;
 
         // seção Terminal (Terminal.cs): a ilha só pega o teclado depois de um clique nessa seção
@@ -188,7 +188,7 @@ namespace IlhaDinamica
             notif = 1; priv.Mic = new List<string> { "Discord" }; foto("2_parada_pontos");
             notif = 0; priv.Mic = new List<string>(); midia.Tem = true; foto("3_tocando");
             aviso = new Aviso { UsaCapa = true, T1 = midia.Titulo, T2 = midia.Artista, DuasLinhas = true, Ate = Agora + 9 }; foto("4_aviso_musica");
-            MostrarAviso(GMic, Laranja, "Microfone ligado", "Discord"); foto("5_aviso_mic");
+            MostrarAviso(GMic, Laranja, L.T("Microfone ligado", "Microphone on"), "Discord"); foto("5_aviso_mic");
             aviso = null; aberta = true; foto("6_aberta_midia");
             conteudo = 0.5; foto("6b_aberta_meio_fade"); conteudo = 1;
             midia.Tem = false; notif = 2; priv.Mic = new List<string> { "Discord" }; foto("7_aberta_relogio");
@@ -282,11 +282,11 @@ namespace IlhaDinamica
             {
                 gravandoBarra = false;
                 Capturavel(true);
-                MostrarAviso(GVideo, Color.White, "Gravação salva", "está em Copiados");
+                MostrarAviso(GVideo, Color.White, L.T("Gravação salva", "Recording saved"), L.T("está em Copiados", "it's in Clipboard"));
             };
             crono.Acabou += () =>
             {
-                MostrarAviso(GTimer, Laranja, "Timer acabou", Tempo(crono.Duracao));
+                MostrarAviso(GTimer, Laranja, L.T("Timer acabou", "Timer done"), Tempo(crono.Duracao));
                 aviso.Ate = Agora + 6;
                 bumpAte = Agora + 0.4;
                 AtualizarAlvo();
@@ -300,8 +300,8 @@ namespace IlhaDinamica
 
             priv.Mudou += (novosMic, novosCam) =>
             {
-                if (novosMic.Count > 0) MostrarAviso(GMic, Laranja, "Microfone ligado", string.Join(", ", novosMic));
-                else if (novosCam.Count > 0) MostrarAviso(GCam, Verde, "Câmera ligada", string.Join(", ", novosCam));
+                if (novosMic.Count > 0) MostrarAviso(GMic, Laranja, L.T("Microfone ligado", "Microphone on"), string.Join(", ", novosMic));
+                else if (novosCam.Count > 0) MostrarAviso(GCam, Verde, L.T("Câmera ligada", "Camera on"), string.Join(", ", novosCam));
                 AtualizarAlvo();
             };
             priv.Iniciar();
@@ -320,8 +320,8 @@ namespace IlhaDinamica
             };
             eventos.Iniciar();
 
-            if (recemInstalada) MostrarAviso(GOk, Color.White, "Ilha Dinâmica instalada", "encoste o mouse no topo para abrir");
-            else if (atualizada) MostrarAviso(GOk, Color.White, "Ilha Dinâmica atualizada", "versão " + Program.Versao);
+            if (recemInstalada) MostrarAviso(GOk, Color.White, L.T("Ilha Dinâmica instalada", "Ilha Dinâmica installed"), L.T("encoste o mouse no topo para abrir", "rest the mouse at the top to open it"));
+            else if (atualizada) MostrarAviso(GOk, Color.White, L.T("Ilha Dinâmica atualizada", "Ilha Dinâmica updated"), L.T("versão ", "version ") + Program.Versao);
 
             mY.Alvo = 0; mA.Alvo = 1;   // entra descendo
             AtualizarAlvo();
@@ -336,7 +336,7 @@ namespace IlhaDinamica
         }
 
         // chamado pelo Program quando outra cópia é aberta
-        // "Procurar atualização" do menu (Atualizador.cs): procura só quando a pessoa pede e, se
+        // L.T("Procurar atualização", "Check for updates") do menu (Atualizador.cs): procura só quando a pessoa pede e, se
         // tiver versão nova, já baixa e instala; a ilha fecha e volta sozinha na versão nova.
         const string GProcurar = "\uE895", GBaixar = "\uE896";
         bool procurandoAtualizacao;
@@ -345,21 +345,21 @@ namespace IlhaDinamica
         {
             if (procurandoAtualizacao) return;
             procurandoAtualizacao = true;
-            MostrarAviso(GProcurar, Color.White, "Procurando atualização", "versão atual " + Program.Versao);
+            MostrarAviso(GProcurar, Color.White, L.T("Procurando atualização", "Checking for updates"), L.T("versão atual ", "current version ") + Program.Versao);
             Atualizador.Procurar(r => BeginInvoke((Action)(() =>
             {
-                if (r.Erro != null) { procurandoAtualizacao = false; MostrarAviso(GInfo, Laranja, "Não deu para procurar", r.Erro); return; }
-                if (r.Nova == null) { procurandoAtualizacao = false; MostrarAviso(GOk, Color.White, "A ilha está atualizada", "versão " + Program.Versao); return; }
-                MostrarAviso(GBaixar, Color.White, "Atualizando para a " + r.Nova.ToString(3), "a ilha volta sozinha em instantes");
+                if (r.Erro != null) { procurandoAtualizacao = false; MostrarAviso(GInfo, Laranja, L.T("Não deu para procurar", "Couldn't check"), r.Erro); return; }
+                if (r.Nova == null) { procurandoAtualizacao = false; MostrarAviso(GOk, Color.White, L.T("A ilha está atualizada", "You're up to date"), L.T("versão ", "version ") + Program.Versao); return; }
+                MostrarAviso(GBaixar, Color.White, L.T("Atualizando para a ", "Updating to ") + r.Nova.ToString(3), L.T("a ilha volta sozinha em instantes", "the island restarts in a moment"));
                 Atualizador.Baixar(r, erro => BeginInvoke((Action)(() =>
                 {
                     procurandoAtualizacao = false;
-                    MostrarAviso(GInfo, Laranja, "Não deu para atualizar", erro);
+                    MostrarAviso(GInfo, Laranja, L.T("Não deu para atualizar", "Couldn't update"), erro);
                 })));
             })));
         }
 
-        public void JaRodando() { MostrarAviso(GInfo, Color.White, "A ilha já está rodando", "encoste o mouse no topo para abrir"); }
+        public void JaRodando() { MostrarAviso(GInfo, Color.White, L.T("A ilha já está rodando", "The island is already running"), L.T("encoste o mouse no topo para abrir", "rest the mouse at the top to open it")); }
 
         // ---------- posição e tela ----------
 
@@ -534,7 +534,7 @@ namespace IlhaDinamica
             return l;
         }
 
-        // liga/desliga o trabalho de cada seção conforme o menu "Seções"
+        // liga/desliga o trabalho de cada seção conforme o menu L.T("Seções", "Sections")
         void AplicarSecoes()
         {
             if (cfg.SecCopiados && !copiados.Ativo) copiados.Iniciar(this);
@@ -935,13 +935,13 @@ namespace IlhaDinamica
         void Menu_()
         {
             var m = new ContextMenuStrip { Renderer = new MenuEscuro(), ShowImageMargin = true, Font = new Font("Segoe UI", 9f) };
-            var ilha = new ToolStripMenuItem("Ilha flutuante") { Checked = cfg.Estilo == 0 };
+            var ilha = new ToolStripMenuItem(L.T("Ilha flutuante", "Floating island")) { Checked = cfg.Estilo == 0 };
             ilha.Click += (a, b) => { cfg.Estilo = 0; cfg.Salvar(); AplicarFaixa(); AtualizarAlvo(); };
-            var topo = new ToolStripMenuItem("Colada no topo") { Checked = cfg.Estilo == 1 };
+            var topo = new ToolStripMenuItem(L.T("Colada no topo", "Docked to the top")) { Checked = cfg.Estilo == 1 };
             topo.Click += (a, b) => { cfg.Estilo = 1; cfg.Salvar(); AplicarFaixa(); AtualizarAlvo(); };
-            var res = new ToolStripMenuItem("Reservar espaço no topo (como no Mac)") { Checked = cfg.ReservarTopo };
+            var res = new ToolStripMenuItem(L.T("Reservar espaço no topo (como no Mac)", "Reserve space at the top (like on a Mac)")) { Checked = cfg.ReservarTopo };
             res.Click += (a, b) => { cfg.ReservarTopo = !cfg.ReservarTopo; cfg.Salvar(); AplicarFaixa(); };
-            var secoes = new ToolStripMenuItem("Seções");
+            var secoes = new ToolStripMenuItem(L.T("Seções", "Sections"));
             secoes.DropDown.Renderer = new MenuEscuro();
             Action<string, Func<bool>, Action<bool>> opc = (nome, ler, gravar) =>
             {
@@ -949,26 +949,24 @@ namespace IlhaDinamica
                 it.Click += (a, b) => { gravar(!ler()); cfg.Salvar(); AplicarSecoes(); };
                 secoes.DropDownItems.Add(it);
             };
-            opc("Copiados (textos, imagens e prints)", () => cfg.SecCopiados, v => cfg.SecCopiados = v);
-            opc("Uso do PC (CPU, RAM, GPU)", () => cfg.SecUso, v => cfg.SecUso = v);
-            opc("Bateria dos dispositivos", () => cfg.SecBaterias, v => cfg.SecBaterias = v);
-            opc("Timer e cronômetro", () => cfg.SecTimer, v => cfg.SecTimer = v);
+            opc(L.T("Copiados (textos, imagens e prints)", "Clipboard (text, images and screenshots)"), () => cfg.SecCopiados, v => cfg.SecCopiados = v);
+            opc(L.T("Uso do PC (CPU, RAM, GPU)", "PC usage (CPU, RAM, GPU)"), () => cfg.SecUso, v => cfg.SecUso = v);
+            opc(L.T("Bateria dos dispositivos", "Device batteries"), () => cfg.SecBaterias, v => cfg.SecBaterias = v);
+            opc(L.T("Timer e cronômetro", "Timer and stopwatch"), () => cfg.SecTimer, v => cfg.SecTimer = v);
             opc("Terminal (PowerShell)", () => cfg.SecTerminal, v => cfg.SecTerminal = v);
-            var grv = new ToolStripMenuItem("Botão de gravar tela (em Copiados)") { Checked = cfg.Gravar && tipoGravador != Gravador.Nenhum, Enabled = cfg.SecCopiados };
+            var grv = new ToolStripMenuItem(L.T("Botão de gravar tela (em Copiados)", "Screen record button (in Clipboard)")) { Checked = cfg.Gravar && tipoGravador != Gravador.Nenhum, Enabled = cfg.SecCopiados };
             grv.Click += (a, b) =>
             {
                 if (!cfg.Gravar)
                 {
                     if (tipoGravador == Gravador.Nenhum)
                     {
-                        MessageBox.Show("Este Windows não tem um gravador de tela que a ilha consiga usar.", Program.NomeBonito, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        MessageBox.Show(L.T("Este Windows não tem um gravador de tela que a ilha consiga usar.", "This Windows has no screen recorder the island can use."), Program.NomeBonito, MessageBoxButtons.OK, MessageBoxIcon.Information);
                         return;
                     }
                     if (tipoGravador == Gravador.BarraDeJogo && MessageBox.Show(
-                        "Este PC não tem a gravação da Ferramenta de Captura (ela é do Windows 11).\n\n" +
-                        "A ilha vai usar a Barra de Jogo do Windows (Win+Alt+R). Ela grava a janela que estiver na frente, " +
-                        "sem escolher um pedaço da tela, e precisa estar ligada em Configurações > Jogos > Xbox Game Bar. " +
-                        "Para parar a gravação, clique no botão de novo.\n\nLigar mesmo assim?",
+                        L.T("Este PC não tem a gravação da Ferramenta de Captura (ela é do Windows 11).\n\nA ilha vai usar a Barra de Jogo do Windows (Win+Alt+R). Ela grava a janela que estiver na frente, sem escolher um pedaço da tela, e precisa estar ligada em Configurações > Jogos > Xbox Game Bar. Para parar a gravação, clique no botão de novo.\n\nLigar mesmo assim?",
+                        "This PC doesn't have Snipping Tool recording (it's a Windows 11 feature).\n\nThe island will use the Xbox Game Bar (Win+Alt+R). It records the window in front, without picking an area, and it has to be turned on in Settings > Gaming > Xbox Game Bar. To stop recording, click the button again.\n\nTurn it on anyway?"),
                         Program.NomeBonito, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
                 }
                 cfg.Gravar = !cfg.Gravar; cfg.Salvar();
@@ -977,32 +975,32 @@ namespace IlhaDinamica
             };
             secoes.DropDownItems.Add(new ToolStripSeparator());
             secoes.DropDownItems.Add(grv);
-            var pulo = new ToolStripMenuItem("Botões de pular do player");
+            var pulo = new ToolStripMenuItem(L.T("Botões de pular do player", "Player skip buttons"));
             Action<string, Func<int>, Action<int>> grupo = (nome, ler, gravar) =>
             {
                 pulo.DropDownItems.Add(new ToolStripMenuItem(nome) { Enabled = false });
                 foreach (int n in Config.OpcoesPulo)
                 {
                     int v = n;
-                    var it = new ToolStripMenuItem("   " + v + " segundos") { Checked = ler() == v };
+                    var it = new ToolStripMenuItem("   " + v + L.T(" segundos", " seconds")) { Checked = ler() == v };
                     it.Click += (a, b) => { gravar(v); cfg.Salvar(); AtualizarAlvo(); };
                     pulo.DropDownItems.Add(it);
                 }
             };
-            grupo("Voltar", () => cfg.PularVolta, v => cfg.PularVolta = v);
+            grupo(L.T("Voltar", "Back"), () => cfg.PularVolta, v => cfg.PularVolta = v);
             pulo.DropDownItems.Add(new ToolStripSeparator());
-            grupo("Avançar", () => cfg.PularFrente, v => cfg.PularFrente = v);
-            var trn = new ToolStripMenuItem("Ficar translúcida quando parada") { Checked = cfg.Translucida };
+            grupo(L.T("Avançar", "Forward"), () => cfg.PularFrente, v => cfg.PularFrente = v);
+            var trn = new ToolStripMenuItem(L.T("Ficar translúcida quando parada", "Fade when idle")) { Checked = cfg.Translucida };
             trn.Click += (a, b) => { cfg.Translucida = !cfg.Translucida; cfg.Salvar(); Atividade(); AtualizarAlvo(); };
-            var esc = new ToolStripMenuItem("Esconder quando não houver nada") { Checked = cfg.EsconderParada };
+            var esc = new ToolStripMenuItem(L.T("Esconder quando não houver nada", "Hide when there's nothing to show")) { Checked = cfg.EsconderParada };
             esc.Click += (a, b) => { cfg.EsconderParada = !cfg.EsconderParada; cfg.Salvar(); AtualizarAlvo(); };
-            var ini = new ToolStripMenuItem("Iniciar com o Windows") { Checked = Config.IniciaComWindows };
+            var ini = new ToolStripMenuItem(L.T("Iniciar com o Windows", "Start with Windows")) { Checked = Config.IniciaComWindows };
             ini.Click += (a, b) => { Config.IniciaComWindows = !Config.IniciaComWindows; };
-            var atu = new ToolStripMenuItem("Procurar atualização") { Enabled = !procurandoAtualizacao };
+            var atu = new ToolStripMenuItem(L.T("Procurar atualização", "Check for updates")) { Enabled = !procurandoAtualizacao };
             atu.Click += (a, b) => ProcurarAtualizacao();
-            var des = new ToolStripMenuItem("Desinstalar…") { Enabled = Program.Instalada };
+            var des = new ToolStripMenuItem(L.T("Desinstalar…", "Uninstall…")) { Enabled = Program.Instalada };
             des.Click += (a, b) => { try { Process.Start(Application.ExecutablePath, "--desinstalar"); } catch { } };
-            var sair = new ToolStripMenuItem("Sair");
+            var sair = new ToolStripMenuItem(L.T("Sair", "Quit"));
             sair.Click += (a, b) => Application.Exit();
             m.Items.AddRange(new ToolStripItem[] { ilha, topo, res, new ToolStripSeparator(), secoes, pulo, trn, esc, ini, new ToolStripSeparator(), atu, des, sair });
             menuAberto = true;
@@ -1454,16 +1452,16 @@ namespace IlhaDinamica
         void DesenharCopiados(RectangleF r, double ca)
         {
             float p = 16 * s;
-            Texto("Copiados", fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 11 * s, 200 * s, 21 * s), sfE);
+            Texto(L.T("Copiados", "Clipboard"), fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 11 * s, 200 * s, 21 * s), sfE);
             BotaoGravar(r, ca);
             var itens = copiados.Itens;
             if (itens.Count == 0)
             {
-                Texto("Copie um texto ou tire um print (Win+Shift+S)", fSub, A(Cinza, ca), new RectangleF(r.X + p, r.Y + 40 * s, r.Width - 2 * p - 10 * s, 40 * s), sfC);
+                Texto(L.T("Copie um texto ou tire um print (Win+Shift+S)", "Copy some text or take a screenshot (Win+Shift+S)"), fSub, A(Cinza, ca), new RectangleF(r.X + p, r.Y + 40 * s, r.Width - 2 * p - 10 * s, 40 * s), sfC);
                 return;
             }
             if (!(cfg.Gravar && tipoGravador != Gravador.Nenhum))
-                Texto("clique copia · arraste para soltar", fMini, A(CinzaEsc, ca), new RectangleF(r.X, r.Y + 11 * s, r.Width - p - 10 * s, 21 * s), sfD);
+                Texto(L.T("clique copia · arraste para soltar", "click to copy · drag to drop"), fMini, A(CinzaEsc, ca), new RectangleF(r.X, r.Y + 11 * s, r.Width - p - 10 * s, 21 * s), sfD);
             float lado = 64 * s, gap = (r.Width - 2 * p - 10 * s - 5 * lado) / 4f, y = r.Y + 44 * s;
             for (int i = 0; i < Math.Min(5, itens.Count); i++)
             {
@@ -1515,7 +1513,7 @@ namespace IlhaDinamica
         void BotaoGravar(RectangleF r, double ca)
         {
             if (!cfg.Gravar || tipoGravador == Gravador.Nenhum) return;
-            string rot = gravandoBarra ? "Parar gravação" : "Gravar tela";
+            string rot = gravandoBarra ? L.T("Parar gravação", "Stop recording") : L.T("Gravar tela", "Record screen");
             float bw = Medir(rot, fMini) + 34 * s, bh = 24 * s;
             var rc = new RectangleF(Px(r.Right - 26 * s - bw), Px(r.Y + 9 * s), Px(bw), Px(bh));
             int idx = btnR.Count; btnR.Add(rc); btnA.Add(IniciarGravacao);
@@ -1546,7 +1544,7 @@ namespace IlhaDinamica
         void DesenharSistema(RectangleF r, double ca)
         {
             float p = 16 * s;
-            Texto(cfg.SecUso ? "Sistema" : "Baterias", fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 11 * s, 200 * s, 21 * s), sfE);
+            Texto(cfg.SecUso ? L.T("Sistema", "System") : L.T("Baterias", "Batteries"), fTit, A(Color.White, ca), new RectangleF(r.X + p, r.Y + 11 * s, 200 * s, 21 * s), sfE);
             float y = r.Y + 42 * s;
             if (cfg.SecUso)
             {
@@ -1567,7 +1565,7 @@ namespace IlhaDinamica
             float yb = y, lim = r.Right - p - 10 * s;
             if (!sis.BateriasLidas || sis.Baterias.Count == 0)
             {
-                string msg = sis.BateriasLidas && !sis.Lendo ? "Nenhum fone, mouse ou controle com bateria encontrado" : "Procurando dispositivos…";
+                string msg = sis.BateriasLidas && !sis.Lendo ? L.T("Nenhum fone, mouse ou controle com bateria encontrado", "No headphones, mouse or controller with a battery found") : L.T("Procurando dispositivos…", "Looking for devices…");
                 Texto(msg, fMini, A(CinzaEsc, ca), new RectangleF(r.X + p, yb, lim - r.X - p, 22 * s), sfE);
                 return;
             }
@@ -1829,7 +1827,7 @@ namespace IlhaDinamica
             "try {{ $f = '{0}'; $l = @(Get-Content -LiteralPath $f -Encoding UTF8); Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue\n" +
             "foreach ($x in $l) {{ if ($x.Length -eq 0) {{ continue }}; $t = $x.Substring(1); switch ([string]$x[0]) {{\n" +
             "  '2' {{ Write-Host ('PS> ' + $t) -ForegroundColor DarkYellow }} '1' {{ Write-Host $t -ForegroundColor Red }} '0' {{ Write-Host $t }} }} }}\n" +
-            "if ($l.Count) {{ Write-Host '--- continuando da Ilha Dinamica ---' -ForegroundColor DarkGray }}\n" +
+            "if ($l.Count) {{ Write-Host '{1}' -ForegroundColor DarkGray }}\n" +
             // o PSReadLine só lê o arquivo de histórico quando o prompt abre (depois deste script), então
             // basta acrescentar no fim do arquivo; o AddToHistory dele ainda não funciona a esta altura
             "$h = [string[]]@($l | Where-Object {{ $_.StartsWith('H') }} | ForEach-Object {{ $_.Substring(1) }})\n" +
@@ -1854,7 +1852,7 @@ namespace IlhaDinamica
             }
             catch { arq = null; }
             string ps = "-NoExit -NoLogo" + (arq == null ? "" : " -EncodedCommand " +
-                Convert.ToBase64String(Encoding.Unicode.GetBytes(string.Format(ScriptContinuar, arq.Replace("'", "''")))));
+                Convert.ToBase64String(Encoding.Unicode.GetBytes(string.Format(ScriptContinuar, arq.Replace("'", "''"), L.T("--- continuando da Ilha Dinâmica ---", "--- continued from Ilha Dinâmica ---")))));
             Fechar();
             try { Process.Start(new ProcessStartInfo("wt.exe", "-d \"" + pasta.TrimEnd('\\') + "\\.\" powershell.exe " + ps) { UseShellExecute = true }); }
             catch
@@ -1888,7 +1886,7 @@ namespace IlhaDinamica
                     c => { using (var b = new SolidBrush(A(Laranja, ca))) g.FillRectangle(b, cxPara - 4.5f * s, cy - 4.5f * s, 9 * s, 9 * s); }, ca);
                 limCab = cxPara - rb - 6 * s;
             }
-            if (Agora < termCopiadoAte) Texto("copiado", fMini, A(Verde, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
+            if (Agora < termCopiadoAte) Texto(L.T("copiado", "copied"), fMini, A(Verde, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
             else Texto(PastaCurta(term.Pasta), fMini, A(CinzaEsc, ca), new RectangleF(px, r.Y + 9 * s, limCab - px, 20 * s), sfE);
 
             // saída
@@ -1919,8 +1917,8 @@ namespace IlhaDinamica
             }
             if (linhas.Count == 0)
             {
-                Texto("rode qualquer comando do PowerShell aqui", fMini, A(CinzaEsc, ca), new RectangleF(x0, topo + 4 * s, dir - x0, 18 * s), sfE);
-                Texto("Enter roda  ·  ↑ ↓ histórico  ·  arraste e Ctrl+C copia  ·  Esc fecha", fMini, A(Color.FromArgb(90, 90, 96), ca), new RectangleF(x0, topo + 24 * s, dir - x0, 18 * s), sfE);
+                Texto(L.T("rode qualquer comando do PowerShell aqui", "run any PowerShell command here"), fMini, A(CinzaEsc, ca), new RectangleF(x0, topo + 4 * s, dir - x0, 18 * s), sfE);
+                Texto(L.T("Enter roda  ·  ↑ ↓ histórico  ·  arraste e Ctrl+C copia  ·  Esc fecha", "Enter runs  ·  ↑ ↓ history  ·  drag and Ctrl+C copies  ·  Esc closes"), fMini, A(Color.FromArgb(90, 90, 96), ca), new RectangleF(x0, topo + 24 * s, dir - x0, 18 * s), sfE);
             }
             for (int i = ini; i < fim; i++)
             {
@@ -1950,9 +1948,9 @@ namespace IlhaDinamica
             tx += monoW * 2;
             float larg = caixa.Right - 10 * s - tx;
             if (term.Rodando)
-                Texto("rodando…  Ctrl+C para parar", fMini, A(CinzaEsc, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfE);
+                Texto(L.T("rodando…  Ctrl+C para parar", "running…  Ctrl+C to stop"), fMini, A(CinzaEsc, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfE);
             else if (termEntrada.Length == 0 && !termFocado)
-                Texto("clique para digitar", fMini, A(CinzaEsc, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfE);
+                Texto(L.T("clique para digitar", "click to type"), fMini, A(CinzaEsc, ca), new RectangleF(tx, caixa.Y, larg, caixa.Height), sfE);
             else
             {
                 // janela do texto que aparece: só anda quando o cursor sai dela
@@ -1982,7 +1980,7 @@ namespace IlhaDinamica
         {
             float p = 16 * s;
             float x = Aba("Timer", crono.ModoTimer, r.X + p - 6 * s, r.Y + 10 * s, () => { crono.ModoTimer = true; AtualizarAlvo(); }, ca);
-            Aba("Cronômetro", !crono.ModoTimer, x + 2 * s, r.Y + 10 * s, () => { crono.ModoTimer = false; AtualizarAlvo(); }, ca);
+            Aba(L.T("Cronômetro", "Stopwatch"), !crono.ModoTimer, x + 2 * s, r.Y + 10 * s, () => { crono.ModoTimer = false; AtualizarAlvo(); }, ca);
 
             bool timer = crono.ModoTimer;
             bool andando = timer ? crono.TimerAndando : crono.CronoAndando;
@@ -2076,18 +2074,19 @@ namespace IlhaDinamica
             float p = 20 * s;
             var agora = DateTime.Now;
             Texto(agora.ToString("HH:mm"), fRel, A(Color.White, ca), new RectangleF(r.X + p - 2 * s, r.Y + 10 * s, 200 * s, 48 * s), sfE);
-            var cult = CultureInfo.CurrentCulture;
-            string data = cult.TwoLetterISOLanguageName == "pt" ? agora.ToString("dddd, d 'de' MMMM", cult) : agora.ToString("D", cult);
+            // a data segue o idioma da ilha (português ou inglês), não o formato regional
+            string data = L.Pt ? agora.ToString("dddd, d 'de' MMMM", CultureInfo.GetCultureInfo("pt-BR"))
+                               : agora.ToString("dddd, MMMM d", CultureInfo.GetCultureInfo("en-US"));
             if (data.Length > 0) data = char.ToUpper(data[0]) + data.Substring(1);
             Texto(data, fSub, A(Cinza, ca), new RectangleF(r.X + p, r.Y + 57 * s, r.Width - 2 * p, 19 * s), sfE);
 
             float y = r.Y + 88 * s;
-            if (priv.Mic.Count > 0) { Linha(r, y, Laranja, "Microfone em uso", string.Join(", ", priv.Mic), null, ca); y += 26 * s; }
-            if (priv.Cam.Count > 0) { Linha(r, y, Verde, "Câmera em uso", string.Join(", ", priv.Cam), null, ca); y += 26 * s; }
+            if (priv.Mic.Count > 0) { Linha(r, y, Laranja, L.T("Microfone em uso", "Microphone in use"), string.Join(", ", priv.Mic), null, ca); y += 26 * s; }
+            if (priv.Cam.Count > 0) { Linha(r, y, Verde, L.T("Câmera em uso", "Camera in use"), string.Join(", ", priv.Cam), null, ca); y += 26 * s; }
             if (notif > 0)
             {
-                string t = notif == 1 ? "1 notificação nova" : notif + " notificações novas";
-                Linha(r, y, Color.White, t, "abrir", () => { notif = 0; try { Process.Start("ms-actioncenter:"); } catch { } Fechar(); }, ca);
+                string t = notif == 1 ? L.T("1 notificação nova", "1 new notification") : notif + L.T(" notificações novas", " new notifications");
+                Linha(r, y, Color.White, t, L.T("abrir", "open"), () => { notif = 0; try { Process.Start("ms-actioncenter:"); } catch { } Fechar(); }, ca);
             }
         }
 
