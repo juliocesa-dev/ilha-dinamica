@@ -2,19 +2,22 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Text.RegularExpressions;
 using System.Threading;
 
 namespace IlhaDinamica
 {
     // "Procurar atualização" do menu. Só roda quando a pessoa pede: nada fica checando em segundo plano.
-    // 1. pergunta ao GitHub qual é a última versão: o link "releases/latest" redireciona para
-    //    ".../releases/tag/vX.Y.Z", então basta ler o redirecionamento (sem API e sem JSON);
+    // 1. pergunta à API do GitHub qual é a última versão (só o campo "tag_name" do JSON). O
+    //    redirecionamento de ".../releases/latest" não serve: para o .NET ele seguiu apontando a
+    //    versão anterior por bastante tempo depois de uma release nova;
     // 2. se for mais nova, baixa o exe dessa versão para a pasta temporária;
     // 3. confere se o arquivo é um exe da versão esperada e roda com --silencioso --atualizada.
     //    O instalador fecha esta ilha, troca o exe e abre a nova, que avisa "atualizada".
     static class Atualizador
     {
         const string Repo = "https://github.com/juliocesa-dev/ilha-dinamica";
+        const string Api = "https://api.github.com/repos/juliocesa-dev/ilha-dinamica/releases/latest";
 
         public sealed class Resultado
         {
@@ -30,16 +33,16 @@ namespace IlhaDinamica
                 try
                 {
                     Seguranca();
-                    var req = (HttpWebRequest)WebRequest.Create(Repo + "/releases/latest");
-                    req.Method = "HEAD";
-                    req.AllowAutoRedirect = false;
+                    var req = (HttpWebRequest)WebRequest.Create(Api);
                     req.UserAgent = "IlhaDinamica/" + Program.Versao;
+                    req.Accept = "application/vnd.github+json";
                     req.Timeout = 15000;
-                    string destino;
-                    using (var resp = (HttpWebResponse)req.GetResponse()) destino = resp.Headers["Location"] ?? "";
-                    int i = destino.LastIndexOf("/tag/", StringComparison.Ordinal);
-                    if (i < 0) throw new Exception("o GitHub não respondeu com uma versão");
-                    r.Tag = Uri.UnescapeDataString(destino.Substring(i + 5));
+                    string json;
+                    using (var resp = req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream())) json = sr.ReadToEnd();
+                    var m = Regex.Match(json, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                    if (!m.Success) throw new Exception("o GitHub não respondeu com uma versão");
+                    r.Tag = m.Groups[1].Value;
                     Version v;
                     if (!Version.TryParse(r.Tag.TrimStart('v', 'V'), out v)) throw new Exception("versão inválida: " + r.Tag);
                     if (v > Atual) r.Nova = v;
@@ -91,6 +94,8 @@ namespace IlhaDinamica
         {
             var w = e as WebException;
             if (w != null && w.Status != WebExceptionStatus.ProtocolError) return "sem conexão com o GitHub";
+            var http = w == null ? null : w.Response as HttpWebResponse;
+            if (http != null && (int)http.StatusCode == 403) return "o GitHub limitou as consultas, tente daqui a pouco";
             return e.Message;
         }
     }
