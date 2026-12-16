@@ -18,6 +18,8 @@ The exe installs itself after you confirm. You don't need admin rights or a .NET
 
 The exe is not signed. If Windows SmartScreen warns you, click **More info → Run anyway**.
 
+**Update:** right-click the open island → **Procurar atualização**. If there is a newer release, the island downloads it, installs it and restarts on its own. It never checks in the background.
+
 ## What it does
 
 - **Media:** shows what is playing in Spotify, YouTube or Spotify in the browser, or any app in the Windows media controls. Open, it has the cover, the title, a seek bar and play/pause, previous/next and skip back/forward buttons (10 s and 30 s by default; right-click the open island → **Botões de pular do player** to pick 5 to 60 s). When the song changes, the title slides in place and the island does not grow.
