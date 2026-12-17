@@ -14,7 +14,7 @@ irm https://github.com/juliocesa-dev/ilha-dinamica/releases/latest/download/Ilha
 
 **Option 2:** download [`IlhaDinamica.exe`](https://github.com/juliocesa-dev/ilha-dinamica/releases/latest/download/IlhaDinamica.exe) and run it.
 
-The exe installs itself after you confirm. You don't need admin rights or a .NET install, because it uses the .NET Framework 4.8 that ships with Windows 10 and 11. It is copied to `%LOCALAPPDATA%\Programs\IlhaDinamica`, starts with Windows and gets a Start Menu shortcut, so you can open it again after **Quit**. To uninstall it, use **Settings → Apps**.
+The exe installs itself after you confirm. You don't need admin rights or a .NET install, because it uses the .NET Framework 4.8 that ships with Windows 10 and 11. It is copied to `%LOCALAPPDATA%\Programs\IlhaDinamica`, starts with Windows (through a Task Scheduler logon task for your user) and gets a Start Menu shortcut, so you can open it again after **Quit**. To uninstall it, use **Settings → Apps**.
 
 The exe is not signed. If Windows SmartScreen warns you, click **More info → Run anyway**.
 
