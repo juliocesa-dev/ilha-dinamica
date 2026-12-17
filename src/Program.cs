@@ -103,6 +103,7 @@ namespace IlhaDinamica
         static void Instalar(bool silencioso, bool atualizada)
         {
             bool jaTem = File.Exists(ExeInstalado);
+            bool iniciava = !jaTem || Config.IniciaComWindows;   // atualizar não religa quem desligou
             string msg = jaTem
                 ? L.T("Atualizar a Ilha Dinâmica para esta versão?", "Update Ilha Dinâmica to this version?")
                 : L.T("Instalar a Ilha Dinâmica?\n\nEla fica no topo da tela, mostra o que está tocando, o microfone e a câmera em uso e as notificações novas, some sozinha nos jogos em tela cheia e inicia junto com o Windows.\n\nPara abrir a ilha, encoste o mouse na borda de cima da tela, em cima dela. Com a ilha aberta, o botão direito abre as opções.", "Install Ilha Dinâmica?\n\nIt sits at the top of the screen and shows what's playing, the microphone and camera in use and new notifications. It hides by itself in fullscreen games and starts with Windows.\n\nTo open the island, rest the mouse on the top edge of the screen, over it. With the island open, right-click for options.");
@@ -117,7 +118,7 @@ namespace IlhaDinamica
                     catch (IOException) { if (i >= 10) throw; Thread.Sleep(300); }
                 }
 
-                Config.MarcarInicio(ExeInstalado, true);
+                Config.MarcarInicio(ExeInstalado, iniciava);
                 if (!jaTem) Config.PadraoPrimeiraVez();
                 Atalho.Criar(ExeInstalado, NomeBonito);   // para achar a ilha no Menu Iniciar depois de clicar em Sair
 

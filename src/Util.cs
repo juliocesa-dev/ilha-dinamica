@@ -233,50 +233,86 @@ namespace IlhaDinamica
             catch { }
         }
 
-        // "Aplicativos de inicialização" (Gerenciador de Tarefas / Configurações). O primeiro byte
-        // diz o estado: par = ativado, ímpar = desativado. No Windows 11 26H2 uma entrada do Run sem
-        // marca aqui não é aberta no boot, por isso a ilha se marca como ativada ao ligar a opção.
+        // Iniciar com o Windows = uma tarefa do Agendador "ao fazer logon", só deste usuário (não precisa
+        // de admin). Antes era a chave Run, mas no Windows 11 26H2 o Explorer pulava a ilha no logon sem
+        // dizer por quê, mesmo marcada como ativada em StartupApproved (o Steam e o Chrome, na mesma
+        // chave, abriam). A entrada antiga do Run é apagada ao ligar ou desligar.
         const string Aprovados = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        const string Tarefa = "IlhaDinamica";
 
-        static bool DesativadoNoGerenciador()
+        static int Schtasks(string args)
         {
             try
             {
+                var psi = new System.Diagnostics.ProcessStartInfo("schtasks.exe", args)
+                { CreateNoWindow = true, UseShellExecute = false, WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden };
+                using (var p = System.Diagnostics.Process.Start(psi))
+                {
+                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return -1; }
+                    return p.ExitCode;
+                }
+            }
+            catch { return -1; }
+        }
+
+        static bool TemTarefa() { return Schtasks("/query /tn \"" + Tarefa + "\"") == 0; }
+
+        // a chave Run das versões antigas (desativada no Gerenciador de Tarefas = ímpar em StartupApproved)
+        static bool TemRunAntigo()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(Run))
+                    if (k == null || k.GetValue(Program.Nome) == null) return false;
                 using (var k = Registry.CurrentUser.OpenSubKey(Aprovados))
                 {
                     var v = k == null ? null : k.GetValue(Program.Nome) as byte[];
-                    return v != null && v.Length > 0 && (v[0] & 1) == 1;
+                    return !(v != null && v.Length > 0 && (v[0] & 1) == 1);
                 }
             }
             catch { return false; }
         }
 
+        static void ApagarRunAntigo()
+        {
+            try { using (var k = Registry.CurrentUser.CreateSubKey(Run)) k.DeleteValue(Program.Nome, false); } catch { }
+            try { using (var k = Registry.CurrentUser.CreateSubKey(Aprovados)) k.DeleteValue(Program.Nome, false); } catch { }
+        }
+
+        static bool? inicio;   // lido uma vez (o schtasks leva uns 50 ms) e atualizado quando a ilha muda
+
         public static void MarcarInicio(string exe, bool ligar)
         {
+            inicio = ligar;
+            ApagarRunAntigo();
+            if (!ligar) { Schtasks("/delete /tn \"" + Tarefa + "\" /f"); return; }
+            string usuario = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+            Func<string, string> x = System.Security.SecurityElement.Escape;
+            // Delay: deixa a barra de tarefas subir antes. Prioridade 4 = normal (a padrão das tarefas é
+            // abaixo do normal). ExecutionTimeLimit PT0S: sem isso o Agendador fecha a ilha depois de 3 dias.
+            string xml =
+                "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n" +
+                "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">" +
+                "<RegistrationInfo><Description>" + x(Program.NomeBonito) + "</Description></RegistrationInfo>" +
+                "<Triggers><LogonTrigger><Enabled>true</Enabled><UserId>" + x(usuario) + "</UserId><Delay>PT3S</Delay></LogonTrigger></Triggers>" +
+                "<Principals><Principal id=\"Author\"><UserId>" + x(usuario) + "</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>" +
+                "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>" +
+                "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>4</Priority>" +
+                "<IdleSettings><StopOnIdleEnd>false</StopOnIdleEnd><RestartOnIdle>false</RestartOnIdle></IdleSettings><Enabled>true</Enabled></Settings>" +
+                "<Actions Context=\"Author\"><Exec><Command>" + x(exe) + "</Command><Arguments>--inicio</Arguments></Exec></Actions></Task>";
+            string arq = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "IlhaDinamica-tarefa.xml");
             try
             {
-                using (var k = Registry.CurrentUser.CreateSubKey(Run))
-                {
-                    if (ligar) k.SetValue(Program.Nome, "\"" + exe + "\" --inicio");
-                    else k.DeleteValue(Program.Nome, false);
-                }
-                using (var k = Registry.CurrentUser.CreateSubKey(Aprovados))
-                {
-                    if (ligar) k.SetValue(Program.Nome, new byte[] { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, RegistryValueKind.Binary);
-                    else k.DeleteValue(Program.Nome, false);
-                }
+                System.IO.File.WriteAllText(arq, xml, System.Text.Encoding.Unicode);
+                Schtasks("/create /tn \"" + Tarefa + "\" /xml \"" + arq + "\" /f");
             }
             catch { }
+            finally { try { System.IO.File.Delete(arq); } catch { } }
         }
 
         public static bool IniciaComWindows
         {
-            get
-            {
-                try { using (var k = Registry.CurrentUser.OpenSubKey(Run)) if (k == null || k.GetValue(Program.Nome) == null) return false; }
-                catch { return false; }
-                return !DesativadoNoGerenciador();
-            }
+            get { if (inicio == null) inicio = TemTarefa() || TemRunAntigo(); return inicio.Value; }
             set { MarcarInicio(Application.ExecutablePath, value); }
         }
     }
